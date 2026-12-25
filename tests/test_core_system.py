@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import GATE_TEST_CLOCK_TS
+from _testclock import GATE_TEST_CLOCK_TS
 
 from core.entities import (
     AccountState,

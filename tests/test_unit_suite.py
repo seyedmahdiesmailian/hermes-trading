@@ -15,6 +15,7 @@ from core.entities import (
 from core.gates import GatesEngine
 from core.exits import ExitManager
 from core.params import Gates, PositionCfg
+from _testclock import pin_gates_clock
 
 
 class TestTradingCore(unittest.TestCase):
@@ -22,11 +23,9 @@ class TestTradingCore(unittest.TestCase):
         # ساعت گیت‌ها قفل می‌شود تا نتیجه به روز/ساعت اجرای تست وابسته نباشد:
         # `unittest discover` فیکسچرهای conftest را اجرا نمی‌کند و بدون این،
         # گیت friday_cutoff هر جمعه بعد از ۱۹:۳۰ UTC این تست‌ها را می‌انداخت.
-        import core.gates as _gates_mod
-        from conftest import _FrozenGateClock, GATE_TEST_CLOCK_TS
-
-        self._gates_time_backup = _gates_mod.time
-        _gates_mod.time = _FrozenGateClock(GATE_TEST_CLOCK_TS)
+        # (ماژول کمکی در tests/_testclock.py است، نه conftest: زیر unittest
+        #  `import conftest` به conftest ریشهٔ ریپو می‌خورد.)
+        self._gates_mod, self._gates_time_backup = pin_gates_clock()
 
         self.gates_cfg = Gates(
             max_open_positions=1,
@@ -60,9 +59,7 @@ class TestTradingCore(unittest.TestCase):
         )
 
     def tearDown(self):
-        import core.gates as _gates_mod
-
-        _gates_mod.time = self._gates_time_backup
+        self._gates_mod.time = self._gates_time_backup
 
     def test_b210_net_profit_includes_swap_and_commission(self):
         """b210: Deal profit must be net of swap and commission."""
