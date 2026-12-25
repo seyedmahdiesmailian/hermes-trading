@@ -13,6 +13,8 @@ from pathlib import Path
 
 import pytest
 
+from conftest import GATE_TEST_CLOCK_TS
+
 from core.entities import (
     AccountState,
     BrokerPosition,
@@ -180,7 +182,9 @@ class TestGatesEngine:
         assert pytest.approx(res_b.volume, 0.01) == 0.05
 
     def test_loss_cooldown_circuit_breaker(self, default_gates, healthy_account, standard_plan):
-        now = time.time()
+        # ساعت گیت‌ها در conftest به چهارشنبهٔ ۱۲:۰۰ UTC قفل است؛ اگر اینجا ساعت
+        # واقعی بدهیم، جمعه‌ها گیت friday_cutoff پاسخ را عوض می‌کند.
+        now = GATE_TEST_CLOCK_TS
         # Loss was 10 minutes ago (within 45m cooldown)
         res = default_gates.evaluate(
             standard_plan, healthy_account, [], 0, 0.0, atr=5.0, spread=0.5,

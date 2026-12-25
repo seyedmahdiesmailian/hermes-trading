@@ -24,12 +24,14 @@
 from __future__ import annotations
 
 import json
+import re
+import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterable, Optional
+from typing import Any, Callable, Iterable, Optional
 
-from core.entities import ExitReason
+from core.entities import ExitReason, SetupGrade, Side, Trade
 
 # ── ثابت‌ها ────────────────────────────────────────────────────────────────
 #: A1 — پنجره‌ی جستجوی دیل‌های بروکر. مقدار قبلی ۱ روز بود و پوزیشن‌های
@@ -55,6 +57,13 @@ NOTE_HISTORY_BACKFILL = "invalid:source=history backfill (junk row, A4)"
 NOTE_UNVERIFIED = "invalid:no broker deal for this ticket (A4/A8)"
 NOTE_REPAIRED = "repaired:pnl from broker deals"
 NOTE_DRY_RUN = "sim:no broker deal (dry_run)"
+
+#: منبع ردیف‌های بک‌فیل‌شده از دیل‌های بروکر (A5/A6 — پوزیشنی که دیمن ندیده است).
+#: `source` در ژورنال معمولاً نام استراتژی/پلن است؛ این مقدار نشان می‌دهد ردیف
+#: از دیل بروکر ساخته شده و نه از مسیر زنده‌ی معامله.
+SOURCE_BACKFILL = "backfill"
+NOTE_BACKFILL = "backfilled:from broker deals (position never tracked by daemon)"
+NOTE_UNTRACKED = "backfilled:from broker deals (untracked close reconciled)"
 
 #: ستون‌هایی که ردیف ژورنال را می‌سازند (ترتیبش با core/db.py:save_trade یکی است).
 TRADE_COLUMNS = (
@@ -397,3 +406,455 @@ def record_pending_journal(ticket: int, reason: str, extra: Optional[dict] = Non
             fh.write(json.dumps(payload, ensure_ascii=False) + "\n")
     except Exception:
         pass
+
+
+# ── بازسازی ردیف ژورنال از دیل‌های بروکر (A5/A6) ────────────────────────────
+#: بریج سطح استاپ/تارگتِ لحظه‌ی بستن را در کامنت دیل خروج می‌نویسد:
+#: «[sl 4420.08]» یا «[tp 4473.24]». برای پوزیشنی که در حافظه‌ی دیمن نیست
+#: (بسته‌شده در زمان خاموشی/ری‌استارت) این تنها شاهد بروکری سطح‌ها است.
+_SL_TP_RE = re.compile(r"\[(sl|tp)\s+([0-9]+(?:\.[0-9]+)?)\]")
+
+#: نشان (watermark) مختصاتِ زمانیِ بروکر برای تطبیق پوزیشن‌های بسته‌شده‌ی
+#: ردیاب‌نشده. کنار بقیه‌ی state های ops در data/ops/ می‌نشیند.
+UNTRACKED_WATERMARK_PATH = OPS_DIR / "journal_untracked_watermark.json"
+
+#: هم‌پوشانی ایمن هنگام خواندن نشان؛ اگر مرزی از دست برود، تطبیق بعدی
+#: دوباره همان پوزیشن‌ها را می‌بیند و dedup روی ticket جلوی ردیف دوم را می‌گیرد.
+UNTRACKED_OVERLAP_S = 600.0
+
+
+def sl_tp_from_comment(comment: str) -> tuple[float, float]:
+    """استخراج SL/TP از کامنت دیل خروج بروکر. نبودِ نشانه → 0.0 (نامعلوم، نه حدس)."""
+    sl = tp = 0.0
+    for tag, val in _SL_TP_RE.findall((comment or "").lower()):
+        if tag == "sl":
+            sl = float(val)
+        else:
+            tp = float(val)
+    return sl, tp
+
+
+def _row_at(row: Any, idx: int) -> Any:
+    """خواندن ستون i-ام از ردیف sqlite3.Row یا tuple."""
+    if row is None:
+        return None
+    try:
+        return row[idx]
+    except Exception:
+        return None
+
+
+def plan_meta_for_position(con, ticket: int, entry_comment: str = "") -> dict:
+    """متادیتای پلن یک تیکت: اول `orders.ticket`، بعد `plan_id` در کامنت ورود.
+
+    خروجی همیشه dict است (مقادیر نامعلوم صفر/خالی، نه استثنا): مسیر ثبت ژورنال
+    نباید به‌خاطر متادیتای ناقص بخوابد.
+    """
+    meta: dict = {"plan_id": "", "grade": None, "source": None,
+                  "stop_loss": 0.0, "take_profit": 0.0}
+    row = None
+    try:
+        row = con.execute(
+            "SELECT p.plan_id, p.grade, p.source, p.stop_loss, p.take_profit "
+            "FROM orders o JOIN plans p ON p.plan_id = o.plan_id "
+            "WHERE o.ticket = ? ORDER BY o.created_at DESC LIMIT 1",
+            (int(ticket),),
+        ).fetchone()
+    except Exception:
+        row = None
+    if row is None:
+        comment = (entry_comment or "").strip()
+        plan_id = comment[4:] if comment.startswith("hms-") else ""
+        if not plan_id:
+            return meta
+        try:
+            row = con.execute(
+                "SELECT plan_id, grade, source, stop_loss, take_profit "
+                "FROM plans WHERE plan_id = ?", (plan_id,),
+            ).fetchone()
+        except Exception:
+            row = None
+    if row is None:
+        return meta
+    meta["plan_id"] = str(_row_at(row, 0) or "")
+    meta["grade"] = _row_at(row, 1)
+    meta["source"] = _row_at(row, 2)
+    meta["stop_loss"] = _f(_row_at(row, 3))
+    meta["take_profit"] = _f(_row_at(row, 4))
+    return meta
+
+
+def journal_row_from_deals(
+    con,
+    ticket: int,
+    deals: Iterable[dict],
+    *,
+    source: str = SOURCE_BACKFILL,
+    notes: Optional[str] = None,
+    grade_default: SetupGrade = SetupGrade.C,
+    now_ts: Optional[float] = None,
+) -> Optional[Trade]:
+    """ساخت ردیف ژورنال یک پوزیشنِ بسته‌شده فقط از دیل‌های واقعی بروکر.
+
+    همین یک تابع، مسیر مشترکِ بک‌فیل و تطبیق پوزیشن‌های ردیاب‌نشده است — همان
+    قواعد مسیر زنده (`entry/hermes.py:_reconcile_broker_closed_positions`):
+      A1 pnl/volume از جمع دیل‌های خروج، A2 علت خروج از کامنت+هندسه‌ی قیمت،
+      A3 زمان‌ها به UTC، A9 ریسک نامعلوم ⇒ `r_multiple = None` (نه صفر).
+    بدون دیل خروج ⇒ None (هیچ عدد ساختگی ساخته نمی‌شود — A8).
+    """
+    deals = list(deals or [])
+    facts = position_facts(deals, ticket)
+    if facts is None:
+        return None
+
+    ds = deals_for_position(deals, ticket)
+    entries = [d for d in ds if not is_exit_deal(d)]
+    first_deal = ds[0] if ds else {}
+    first_entry = entries[0] if entries else {}
+    now = _f(now_ts if now_ts is not None else time.time())
+    # A3: آفست بروکر اگر از فاصله‌ی «تشخیص بستن» قابل اندازه‌گیری بود، وگرنه جدول تاریخی.
+    measured = measure_broker_offset(now, facts.last_exit_ts)
+
+    closed_at = facts.closed_at_utc(measured)
+    opened_at = facts.opened_at_utc(measured)
+    if not opened_at:
+        # دیل ورود بیرون از پنجره‌ی دیل‌ها: قدیمی‌ترین دیل موجود، وگرنه لحظه‌ی خروج.
+        opened_at = broker_to_utc(_f(first_deal.get("time")), measured) if first_deal else 0.0
+    if not opened_at or opened_at > closed_at:
+        opened_at = closed_at  # A3: opened_at هرگز از closed_at بزرگ‌تر نباشد
+
+    side_str = str((first_entry or first_deal).get("type") or "BUY").upper()
+    side = Side.SELL if side_str.startswith("S") else Side.BUY
+    is_buy = side is Side.BUY
+    symbol = str((first_entry or first_deal).get("symbol") or "")
+    entry_price = facts.entry_price or _f((first_entry or first_deal).get("price"))
+    exit_price = facts.exit_price or entry_price
+    sl, tp = sl_tp_from_comment(facts.last_exit_comment)
+
+    reason = derive_exit_reason(
+        comment=facts.last_exit_comment, exit_price=exit_price,
+        open_price=entry_price, is_buy=is_buy, sl=sl, tp=tp,
+        net_pnl=facts.net_pnl,
+    )
+
+    meta = plan_meta_for_position(
+        con, ticket, str((first_entry or first_deal).get("comment") or ""))
+    # A9: R فقط با ریسک معلوم. استاپ اولیه = پلن، وگرنه استاپِ سمت ضرر در کامنت
+    # دیل (همان شرطی که مسیر زنده اعمال می‌کند). ریسک نامعلوم ⇒ None.
+    initial_sl = _f(meta["stop_loss"])
+    if initial_sl <= 0 and sl > 0:
+        if (is_buy and sl < entry_price) or (not is_buy and sl > entry_price):
+            initial_sl = sl
+    r_mult = r_multiple_from_prices(
+        entry_price=entry_price, exit_price=exit_price,
+        initial_sl=initial_sl, is_buy=is_buy,
+    )
+
+    grade = grade_default
+    if meta["grade"]:
+        try:
+            grade = SetupGrade(str(meta["grade"]))
+        except ValueError:
+            grade = grade_default
+
+    note = notes if notes is not None else NOTE_BACKFILL
+    if meta["source"]:
+        note = f"{note};plan_source={meta['source']}"
+
+    plan_id = meta["plan_id"] or str((first_entry or first_deal).get("comment") or "")
+    return Trade(
+        trade_id=journal_trade_id(ticket),
+        plan_id=plan_id,
+        ticket=int(ticket),
+        symbol=symbol,
+        side=side,
+        volume=facts.closed_volume or 0.0,
+        entry_price=entry_price,
+        exit_price=exit_price,
+        sl=sl,
+        tp=tp,
+        pnl=facts.net_pnl,
+        exit_reason=reason,
+        opened_at=opened_at,
+        closed_at=closed_at,
+        grade=grade,
+        source=source,
+        r_multiple=r_mult,   # A9: None یعنی «اندازه‌گیری‌نشده»
+        notes=note,
+    )
+
+
+def _deals_by_position(deals: Iterable[dict]) -> dict[int, list[dict]]:
+    """گروه‌بندی دیل‌ها بر اساس position_id."""
+    out: dict[int, list[dict]] = {}
+    for d in deals or []:
+        pid = deal_position_id(d)
+        if pid:
+            out.setdefault(pid, []).append(d)
+    return out
+
+
+def journaled_tickets(con) -> set[int]:
+    """تیکت‌هایی که ردیف ژورنال «کامل» دارند (نه فقط ردیف پله‌ای `-part`).
+
+    اگر برای یک تیکت فقط ردیف `-part` مانده باشد، یعنی بسته‌شدن نهایی هرگز ثبت
+    نشده و پوزیشن در عمل «یتیم» است؛ این تابع آن را بی‌ردیف حساب می‌کند تا
+    بک‌فیل ردیف کامل را بسازد و `write_journal_row` ردیف `-part` را پاک کند.
+    """
+    try:
+        return {int(r[0]) for r in con.execute(
+            "SELECT ticket FROM trades WHERE trade_id NOT LIKE '%-part'").fetchall()}
+    except Exception:
+        return set()
+
+
+def orphan_closed_positions(
+    con, deals: Iterable[dict], *, skip_tickets: Iterable[int] = (),
+    since_ts: float = 0.0,
+) -> list[dict]:
+    """پوزیشن‌های بسته‌شده‌ی بروکر (دیل خروج دارند) که هیچ ردیف ژورنالی ندارند."""
+    known = journaled_tickets(con)
+    skip = {int(t) for t in (skip_tickets or ())}
+    out: list[dict] = []
+    for pid, ds in _deals_by_position(deals).items():
+        if pid in known or pid in skip:
+            continue
+        exits = [d for d in ds if is_exit_deal(d)]
+        if not exits:
+            continue
+        last_ts = max(_f(d.get("time")) for d in exits)
+        if last_ts < _f(since_ts):
+            continue
+        out.append({
+            "position_id": pid,
+            "last_exit_ts": last_ts,
+            "net": round(sum(deal_net(d) for d in exits), 2),
+        })
+    return sorted(out, key=lambda x: x["last_exit_ts"])
+
+
+def backfill_orphan_positions(
+    con,
+    deals: Iterable[dict],
+    *,
+    dry_run: bool = False,
+    source: str = SOURCE_BACKFILL,
+    notes: Optional[str] = NOTE_BACKFILL,
+    now_ts: Optional[float] = None,
+) -> dict:
+    """ساخت ردیف ژورنال برای همه‌ی پوزیشن‌های بسته‌شده‌ی بی‌ردیف (idempotent).
+
+    idempotent: کاندیدها از «تیکت‌های بدون ردیف» می‌آیند و نوشتن با
+    `write_journal_row` (UPSERT روی `trade-<ticket>`) انجام می‌شود؛ اجرای دوم
+    هیچ کاندیدی ندارد ⇒ صفر ردیف.
+    """
+    deals = list(deals or [])
+    cands = orphan_closed_positions(con, deals)
+    report: dict = {
+        "candidates": len(cands),
+        "rows_added": 0,
+        "sum_pnl_added": 0.0,
+        "tickets": [],
+        "skipped": [],
+        "details": [],
+    }
+    for c in cands:
+        ticket = c["position_id"]
+        trade = journal_row_from_deals(
+            con, ticket, deals, source=source, notes=notes, now_ts=now_ts)
+        if trade is None:
+            report["skipped"].append({"position_id": ticket, "reason": "no exit deal"})
+            continue
+        report["rows_added"] += 1
+        report["sum_pnl_added"] = round(report["sum_pnl_added"] + _f(trade.pnl), 2)
+        report["tickets"].append(ticket)
+        report["details"].append({
+            "ticket": ticket,
+            "pnl": trade.pnl,
+            "matched_net": c["net"],
+            "exit_reason": trade.exit_reason.value,
+            "side": trade.side.value,
+            "volume": trade.volume,
+            "entry_price": trade.entry_price,
+            "exit_price": trade.exit_price,
+            "sl": trade.sl,
+            "tp": trade.tp,
+            "opened_at": trade.opened_at,
+            "closed_at": trade.closed_at,
+            "r_multiple": trade.r_multiple,
+            "grade": trade.grade.value,
+            "source": trade.source,
+            "source_differs_from_broker_net": round(abs(_f(trade.pnl) - c["net"]), 2) > 0.01,
+        })
+        if not dry_run:
+            write_journal_row(con, trade, is_valid=1, commit=True)
+    return report
+
+
+def journal_crosscheck(con, deals: Iterable[dict]) -> dict:
+    """تطبیق جمع ژورنال با جمع خالص دیل‌های خروج بروکر (A5).
+
+    هر دو طرف محدود به تیکت‌هایی هستند که «دیل خروج» دارند تا مقایسه هم‌دomain
+    باشد: `sum(pnl)` ردیف‌های معتبر ژورنال در برابر جمع خالص دیل‌های خروج همان
+    تیکت‌ها. اختلاف باید صفر باشد؛ هر عدد دیگری یعنی ردیف جاافتاده یا pnl غلط.
+    """
+    deals = list(deals or [])
+    by_pos = _deals_by_position(deals)
+    broker_net: dict[int, float] = {}
+    for pid, ds in by_pos.items():
+        exits = [d for d in ds if is_exit_deal(d)]
+        if exits:
+            broker_net[pid] = round(sum(deal_net(d) for d in exits), 2)
+
+    vf = valid_filter_sql(con)
+    rows = con.execute(
+        f"SELECT ticket, coalesce(sum(pnl), 0) AS pnl, count(*) AS n "
+        f"FROM trades WHERE 1=1{vf} GROUP BY ticket"
+    ).fetchall()
+    journal_valid = {int(r[0]): round(_f(r[1]), 2) for r in rows}
+    multi_row = [int(r[0]) for r in rows if int(r[2]) > 1]
+
+    common = sorted(set(broker_net) & set(journal_valid))
+    journal_sum = round(sum(journal_valid[t] for t in common), 2)
+    broker_sum = round(sum(broker_net[t] for t in common), 2)
+    per_ticket_diff = {
+        t: round(journal_valid[t] - broker_net[t], 2)
+        for t in common if abs(journal_valid[t] - broker_net[t]) > 0.01
+    }
+    return {
+        "tickets_compared": len(common),
+        "journal_valid_sum": journal_sum,
+        "broker_net_sum": broker_sum,
+        "diff": round(journal_sum - broker_sum, 2),
+        "per_ticket_mismatch": per_ticket_diff,
+        "duplicate_valid_rows": multi_row,
+        "journal_only_tickets": len(set(journal_valid) - set(broker_net)),
+        "broker_only_tickets": len(set(broker_net) - set(journal_valid)),
+    }
+
+
+# ── ترمیم نشتی: ثبت پوزیشن‌هایی که دیمن هرگز ردیاب نکرده بود (A6) ───────────
+def load_untracked_watermark(path: Optional[Any] = None) -> float:
+    """آخرین مختصات زمانیِ بروکر (ساعت بروکر) که تا آن بسته‌شدن‌ها بررسی شده‌اند."""
+    p = Path(path) if path else UNTRACKED_WATERMARK_PATH
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except Exception:
+        return 0.0
+    if isinstance(data, dict):
+        return _f(data.get("last_exit_ts"))
+    return _f(data)
+
+
+def save_untracked_watermark(ts: float, path: Optional[Any] = None) -> bool:
+    """ذخیره‌ی اتمیک نشان (watermark). هرگز استثنا پرتاب نمی‌کند."""
+    p = Path(path) if path else UNTRACKED_WATERMARK_PATH
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "last_exit_ts": _f(ts),
+            "updated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        }
+        tmp = p.with_name(p.name + ".tmp")
+        tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=1), encoding="utf-8")
+        tmp.replace(p)
+        return True
+    except Exception:
+        return False
+
+
+def reconcile_untracked_closed_positions(
+    con,
+    deals: Optional[Iterable[dict]] = None,
+    *,
+    get_deals: Optional[Callable[[], Optional[Iterable[dict]]]] = None,
+    skip_tickets: Iterable[int] = (),
+    since_ts: Optional[float] = None,
+    watermark_path: Optional[Any] = None,
+    now_ts: Optional[float] = None,
+    dry_run: bool = False,
+    source: str = SOURCE_BACKFILL,
+) -> dict:
+    """ثبت ژورنالی پوزیشن‌هایی که بروکر بسته ولی دیمن هرگز ردیابشان نکرده بود.
+
+    ریشه‌ی نشتی A6: `_tracked_positions` در حافظه است؛ پس از ری‌استارت خالی
+    می‌شود و `_reconcile_broker_closed_positions()` فقط تیکت‌های ردیاب‌شده را
+    ثبت می‌کند. پوزیشن‌هایی که در زمان خاموشی/بین دو ری‌استارت بسته شده‌اند
+    برای همیشه از ژورنال جا می‌ماندند («پوزیشن یتیم»).
+
+    این تابع:
+      * از نشان ذخیره‌شده در `data/ops/journal_untracked_watermark.json` شروع
+        می‌کند (با هم‌پوشانی ایمن `UNTRACKED_OVERLAP_S`)،
+      * هر پوزیشنِ دارای دیل خروج که «هیچ ردیف ژورنالی ندارد» را با
+        `journal_row_from_deals` (همان قواعد مسیر زنده) ثبت می‌کند،
+      * نشان را فقط وقتی جلو می‌برد که دیل‌ها واقعاً خوانده شده باشند.
+
+    برای صدا زدن در هر چرخه‌ی دیمن امن است: idempotent است (dedup روی ticket و
+    UPSERT روی `trade-<ticket>`)، هیچ I/O شبکه‌ای خودش انجام نمی‌دهد (دیل‌ها را
+    دیمن می‌دهد یا `get_deals`)، و هرگز استثنا پرتاب نمی‌کند.
+    """
+    report: dict = {
+        "ran_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "deals_ok": False,
+        "candidates": 0,
+        "rows_written": 0,
+        "sum_pnl_written": 0.0,
+        "tickets": [],
+        "skipped": [],
+        "watermark_before": 0.0,
+        "watermark_after": 0.0,
+        "dry_run": bool(dry_run),
+        "error": None,
+    }
+    try:
+        wm = _f(since_ts) if since_ts is not None else load_untracked_watermark(watermark_path)
+        report["watermark_before"] = wm
+        report["watermark_after"] = wm
+
+        if not deals and get_deals is not None:
+            try:
+                deals = get_deals()
+            except Exception as exc:  # noqa: BLE001 — مسیر معاملاتی نباید بخوابد
+                report["error"] = f"get_deals: {exc}"
+                deals = None
+        deals = list(deals or [])
+        if not deals:
+            return report
+        report["deals_ok"] = True
+
+        floor = max(0.0, wm - UNTRACKED_OVERLAP_S) if wm > 0 else 0.0
+        cands = orphan_closed_positions(
+            con, deals, skip_tickets=skip_tickets, since_ts=floor)
+        report["candidates"] = len(cands)
+
+        for c in cands:
+            ticket = c["position_id"]
+            trade = journal_row_from_deals(
+                con, ticket, deals, source=source, notes=NOTE_UNTRACKED,
+                now_ts=now_ts)
+            if trade is None:
+                report["skipped"].append({"position_id": ticket, "reason": "no exit deal"})
+                continue
+            report["tickets"].append(ticket)
+            if dry_run:
+                report["rows_written"] += 1
+                report["sum_pnl_written"] = round(
+                    report["sum_pnl_written"] + _f(trade.pnl), 2)
+                continue
+            write_journal_row(con, trade, is_valid=1, commit=True)
+            report["rows_written"] += 1
+            report["sum_pnl_written"] = round(
+                report["sum_pnl_written"] + _f(trade.pnl), 2)
+
+        # پیشبرد نشان تا جدیدترین خروجِ دیده‌شده (بر حسب ساعت بروکر).
+        newest = 0.0
+        for ds in _deals_by_position(deals).values():
+            exits = [d for d in ds if is_exit_deal(d)]
+            if exits:
+                newest = max(newest, max(_f(d.get("time")) for d in exits))
+        if not dry_run and newest > wm:
+            save_untracked_watermark(newest, watermark_path)
+            report["watermark_after"] = newest
+    except Exception as exc:  # noqa: BLE001 — این تابع هرگز نباید چرخه‌ی دیمن را بشکند
+        report["error"] = f"{type(exc).__name__}: {exc}"
+    return report

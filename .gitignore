@@ -40,3 +40,9 @@ data/probe_m5_5000.json
 
 # graphify knowledge graph (regenerate locally: graphify extract . --code-only)
 graphify-out/
+
+# SQLite sidecar files: they change on every daemon cycle, so they are noise in
+# git. Only data/hermes.db is committed — run PRAGMA wal_checkpoint(TRUNCATE)
+# before committing it, otherwise the newest rows live only in the WAL.
+data/hermes.db-wal
+data/hermes.db-shm

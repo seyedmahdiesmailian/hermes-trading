@@ -42,6 +42,7 @@ from entry.journal import (  # noqa: E402
     NOTE_HISTORY_BACKFILL,
     NOTE_REPAIRED,
     NOTE_UNVERIFIED,
+    SOURCE_BACKFILL,
     broker_to_utc,
     derive_exit_reason,
     measure_broker_offset,
@@ -267,6 +268,13 @@ def repair(con, deals: list[dict], *, dry_run: bool) -> dict:
             # با SetupGrade(None) می‌خواند و می‌شکند (اصلاحش کار stage 2 است).
             new.update(trade_id=canonical["trade_id"], is_valid=0,
                        r_multiple=None, notes=NOTE_HISTORY_BACKFILL)
+        elif canonical["source"] == SOURCE_BACKFILL:
+            # ── A6: ردیف‌های بک‌فیل با همان تابع مشترک `journal_row_from_deals`
+            # از دیل‌های بروکر ساخته شده‌اند (pnl/علت خروج/R یکسان با مسیر زنده).
+            # بازنویسی‌شان از این مسیر فقط notes (منشأ بک‌فیل) و r_multiple
+            # اندازه‌گیری‌شده را از دست می‌داد، چون اینجا استاپ اولیه فقط از
+            # جدول پلن می‌آید. پس دست‌نخورده می‌مانند.
+            new.update(trade_id=canonical["trade_id"])
         elif facts is None:
             # ── A4/A8: هیچ دیل بروکری برای این تیکت نیست → pnl قابل تأیید نیست.
             new.update(trade_id=canonical["trade_id"], is_valid=0,
