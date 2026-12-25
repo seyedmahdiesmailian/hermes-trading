@@ -32,6 +32,119 @@ log = logging.getLogger(__name__)
 # این ثابت فقط نام پیش‌فرض تاریخی را برای مصرف‌کنندگان قدیمی نگه می‌دارد.
 BREAKEVEN_BUFFER_POINTS = DEFAULT_BREAKEVEN_BUFFER_POINTS
 
+# ── B2: قواعد خروج خالص (Pure Exit Rules) ───────────────
+# سه قاعده‌ای که تا امروز به‌صورت inline در `entry/hermes.py::_exit_loop` بودند.
+# چون در دیمن بودند، بک‌تستر نمی‌توانست آن‌ها را شبیه‌سازی کند و هر عدد بک‌تست
+# غیرقابل‌راستی‌آزمایی بود. این توابع عمداً خالص (pure) هستند: هیچ I/O، هیچ لاگ،
+# هیچ import از adapter/entry — فقط داده‌ی پوزیشن می‌گیرند و تصمیم برمی‌گردانند.
+# دیمن بعد از گرفتن تصمیم، خودش لاگ/نوتیفای/بستن را انجام می‌دهد.
+#
+# B2: دو عدد جادویی قبلی (۲۰:۱۵ UTC و ۰.۲۰) از core/params.py می‌آیند، نه از
+# کد. کلیدهای config.yaml: position.friday_close_utc / position.news_riskfree_buffer_points
+# (parent: params.py ثابت‌ها را با نام DEFAULT_FRIDAY_WEEKEND_CLOSE_UTC /
+#  DEFAULT_NEWS_RISKFREE_BUFFER_POINTS تعریف کرده — بدون fallback محلی، چون
+#  قانون b233b می‌گوید هیچ literal دومی برای همین عدد وجود نداشته باشد.)
+from core.params import (
+    DEFAULT_FRIDAY_WEEKEND_CLOSE_UTC as DEFAULT_FRIDAY_CLOSE_UTC,
+    DEFAULT_NEWS_RISKFREE_BUFFER_POINTS,
+)
+
+
+def simulate_sl_tp_hit(pos: BrokerPosition) -> Optional[tuple[ExitReason, float]]:
+    """شبیه‌سازی برخورد SL/TP برای حالت dry_run (b240).
+
+    در حالت LIVE بروکر خودش استاپ/تارگت را اجرا می‌کند؛ در dry_run بروکری وجود
+    ندارد و دیمن باید خودش پوزیشن را در برخورد با SL یا TP ببندد.
+
+    خروجی:
+      (ExitReason.STOP_LOSS, pos.sl)     اگر قیمت جاری به استاپ رسیده باشد
+      (ExitReason.TAKE_PROFIT, pos.tp)   اگر قیمت جاری به تارگت رسیده باشد
+      None                                در غیر این صورت
+
+    قواعد (عیناً رفتار inline قبلی):
+      - استاپ فقط وقتی معتبر است که `pos.sl > 0` باشد؛ تارگت وقتی `pos.tp > 0`.
+      - خرید: استاپ با `current <= sl`، تارگت با `current >= tp`.
+      - فروش: استاپ با `current >= sl`، تارگت با `current <= tp`.
+      - اولویت با استاپ است: اگر هر دو همزمان برخورد کنند، STOP_LOSS برمی‌گردد.
+
+    این تابع خالص است و هیچ چیزی درباره dry_run نمی‌داند — گارد `dry_run` وظیفه‌ی
+    فراخوان است.
+    """
+    if pos.sl > 0:
+        if pos.is_buy and pos.current_price <= pos.sl:
+            return ExitReason.STOP_LOSS, pos.sl
+        if not pos.is_buy and pos.current_price >= pos.sl:
+            return ExitReason.STOP_LOSS, pos.sl
+
+    if pos.tp > 0:
+        if pos.is_buy and pos.current_price >= pos.tp:
+            return ExitReason.TAKE_PROFIT, pos.tp
+        if not pos.is_buy and pos.current_price <= pos.tp:
+            return ExitReason.TAKE_PROFIT, pos.tp
+
+    return None
+
+
+def friday_close_due(
+    now_ts: float, cutoff_hour_utc: float = DEFAULT_FRIDAY_CLOSE_UTC
+) -> bool:
+    """آیا وقت بستن اجباری پوزیشن‌ها قبل از تعطیلی آخر هفته است؟ (b254)
+
+    بروکر جمعه شب می‌بندد و طلا می‌تواند ۲۰ تا ۵۰ دلار گپ آخر هفته بزند؛ پس هر
+    پوزیشن باز در روز جمعه از ساعت `cutoff_hour_utc` (اعشاری، UTC) به بعد باید با
+    `ExitReason.TIME_EXIT` بسته شود.
+
+    محاسبه دقیقاً همان فرمول inline قبلی است: `time.gmtime` (نه وقت محلی) و
+    `tm_hour + tm_min/60.0` به‌عنوان ساعت اعشاری UTC. روز جمعه `tm_wday == 4`.
+
+    پارامتر `cutoff_hour_utc` پیش‌فرضش از `core/params.py` می‌آید
+    (`position.friday_close_utc`، مقدار تاریخی ۲۰.۲۵ = ۲۰:۱۵ UTC).
+    """
+    gm = time.gmtime(now_ts)
+    return gm.tm_wday == 4 and (gm.tm_hour + gm.tm_min / 60.0) >= cutoff_hour_utc
+
+
+def news_riskfree_sl(
+    pos: BrokerPosition,
+    news_blocked: bool,
+    already_partialed: bool,
+    buffer: float = DEFAULT_NEWS_RISKFREE_BUFFER_POINTS,
+) -> Optional[float]:
+    """استاپ‌لاس ایمن‌شده در برابر اسپایک خبر (News Risk-Free Protection).
+
+    وقتی بلک‌اوت خبر فعال است (`view.news_blackout`) و پوزیشن هنوز بستن پله‌ای
+    نداشته، پوزیشنِ در سود استاپش به نقطه ورود ± بافر منتقل می‌شود تا اسپایک
+    ۲۰ تا ۴۰ نقطه‌ای خبر، سود شناور را پاک نکند.
+
+    خروجی:
+      float  → استاپ‌لاس جدید (گرد‌شده تا ۲ رقم اعشار) که باید به بروکر ارسال شود
+      None   → استاپ نباید حرکت کند
+
+    قواعد (عیناً رفتار inline قبلی):
+      - `news_blocked` نادرست یا `already_partialed` درست → بدون تغییر (None).
+      - خرید: فقط وقتی `current_price > open_price + buffer`، و فقط اگر استاپ
+        فعلی از `round(open_price + buffer, 2)` بهتر (بزرگ‌تر) نباشد.
+      - فروش: فقط وقتی `current_price < open_price - buffer`، و فقط اگر استاپ
+        فعلی صفر باشد یا از `round(open_price - buffer, 2)` بهتر (کوچک‌تر) نباشد.
+
+    این تابع خالص است: هیچ تماسی با بروکر و هیچ ارسال نوتیفای ندارد.
+    """
+    if not news_blocked or already_partialed:
+        return None
+
+    if pos.is_buy:
+        if pos.current_price > pos.open_price + buffer:
+            be_sl = round(pos.open_price + buffer, 2)
+            if pos.sl < be_sl:
+                return be_sl
+        return None
+
+    if pos.current_price < pos.open_price - buffer:
+        be_sl = round(pos.open_price - buffer, 2)
+        if pos.sl == 0 or pos.sl > be_sl:
+            return be_sl
+    return None
+
 
 class ExitManager:
     """مدیریت هوشمند و چندمرحله‌ای پوزیشن‌های باز."""

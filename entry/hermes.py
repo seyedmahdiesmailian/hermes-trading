@@ -39,10 +39,15 @@ from core.entities import (
     Trade,
     TradeStatus,
 )
-from core.exits import ExitManager
+from core.exits import (
+    ExitManager,
+    friday_close_due,
+    news_riskfree_sl,
+    simulate_sl_tp_hit,
+)
 from core.gates import GatesEngine
 from core.learning import AdaptiveLearner
-from core.params import DEFAULT_CONFIG_PATH, load_config
+from core.params import DEFAULT_CONFIG_PATH, ENGINE_CFG, load_config
 from entry.journal import (
     DEAL_WINDOW_DAYS,
     NOTE_DRY_RUN,
@@ -236,7 +241,7 @@ class HermesDaemon:
     def _handle_bridge_error(self, e: Exception) -> None:
         self._bridge_error_count += 1
         log.warning("خطای ارتباط با بریج MT5 (#%d): %s", self._bridge_error_count, e)
-        if self._bridge_error_count < 3:
+        if self._bridge_error_count < ENGINE_CFG.bridge_error_threshold:
             return
         # C4/C5: revive() now backs off (10..300s) and ensure_session1() is the
         # direct check that the terminal really sits in session 1. Without the
@@ -368,7 +373,7 @@ class HermesDaemon:
                 sig_age = now_ts - datetime.fromisoformat(s.timestamp.replace("Z", "+00:00")).timestamp()
             except Exception:
                 sig_age = 0.0
-            if sig_age <= 1200:  # ۲۰ دقیقه مهلت اعتبار سیگنال
+            if sig_age <= ENGINE_CFG.signal_valid_window_s:  # B2: مهلت اعتبار سیگنال از config
                 valid_pending.append(s)
         self._pending_signals = valid_pending
 
@@ -464,8 +469,8 @@ class HermesDaemon:
             for item in active_wl:
                 side = Side(item["side"])
                 # چک کردن آیا قیمت به ناحیه پولبک رسیده است
-                reached = (side == Side.BUY and tick.ask <= item["trigger_price"] + 0.50 and tick.ask >= item["sl"]) or \
-                          (side == Side.SELL and tick.bid >= item["trigger_price"] - 0.50 and tick.bid <= item["sl"])
+                reached = (side == Side.BUY and tick.ask <= item["trigger_price"] + ENGINE_CFG.watchlist_pullback_tolerance_points and tick.ask >= item["sl"]) or \
+                          (side == Side.SELL and tick.bid >= item["trigger_price"] - ENGINE_CFG.watchlist_pullback_tolerance_points and tick.bid <= item["sl"])
 
                 if reached and not view.news_blackout:
                     if item.get("tp", 0.0) > 0:
@@ -522,7 +527,7 @@ class HermesDaemon:
                 log.info("تحلیل خودکار: ستاپ سازمانی SMC %s (%s) تشخیص داده شد", plan.side.value, plan.reasoning)
 
             # ۲) اولویت دوم: ستاپ تاییدشده روند EMA (فقط در روندهای استثنایی و پرقدرت)
-            if plan is None and view.is_trending and view.trend_strength >= 0.70:
+            if plan is None and view.is_trending and view.trend_strength >= ENGINE_CFG.ema_trend_setup_min_strength:
                 plan = self.eng.plan_from_analysis(
                     candles, view, self.cfg.analysis.timeframe, h1_candles=h1_candles, h4_candles=h4_candles
                 )
@@ -533,7 +538,7 @@ class HermesDaemon:
         if plan is None and view.smc and view.smc.qml and not view.news_blackout and auto_allowed:
             qml = view.smc.qml
             dist_to_qml = abs(tick.mid - qml.level)
-            if view.atr * 0.50 < dist_to_qml <= view.atr * 2.5:
+            if view.atr * ENGINE_CFG.qml_watchlist_min_atr < dist_to_qml <= view.atr * ENGINE_CFG.qml_watchlist_max_atr:
                 qml_side = Side.SELL if qml.qml_type == "BEARISH_QML" else Side.BUY
                 item_id = f"wl-qml-{int(candles[-1].time)}"
                 now_cur = time.time()
@@ -548,7 +553,7 @@ class HermesDaemon:
                         "sl": qml.invalidation,
                         "tp": qml.target,
                         "added_at": now_cur,
-                        "expires_at": now_cur + 7200.0,
+                        "expires_at": now_cur + ENGINE_CFG.watchlist_ttl_s,
                         "status": "waiting",
                         "reason": f"SMC QML Proactive: پولبک به شانه چپ {qml.level:,.2f}",
                     }
@@ -700,49 +705,32 @@ class HermesDaemon:
 
             # b240: در dry_run بروکری وجود ندارد — خودمان SL/TP را اجرا می‌کنیم
             # (در حالت LIVE بروکر این کار را می‌کند)
-            if self.dry_run and pos.sl > 0:
-                hit = None
-                if pos.is_buy and pos.current_price <= pos.sl:
-                    hit = pos.sl
-                elif not pos.is_buy and pos.current_price >= pos.sl:
-                    hit = pos.sl
-                if hit is not None:
-                    self._close_position(pos, ExitReason.STOP_LOSS, hit)
-                    continue
-            if self.dry_run and pos.tp > 0:
-                hit = None
-                if pos.is_buy and pos.current_price >= pos.tp:
-                    hit = pos.tp
-                elif not pos.is_buy and pos.current_price <= pos.tp:
-                    hit = pos.tp
-                if hit is not None:
-                    self._close_position(pos, ExitReason.TAKE_PROFIT, hit)
+            # B2: قاعده در core/exits.py است تا بک‌تستر هم همان را صدا بزند.
+            if self.dry_run:
+                sim_hit = simulate_sl_tp_hit(pos)
+                if sim_hit is not None:
+                    self._close_position(pos, sim_hit[0], sim_hit[1])
                     continue
 
             # b254: محافظت در برابر گپ آخر هفته (Friday Weekend Close Protection)
             # در روز جمعه ساعت ۲۰:۱۵ به بعد UTC قبل از بسته شدن بروکر، پوزیشن‌های باز بسته می‌شوند
-            gm = time.gmtime(now)
-            if gm.tm_wday == 4 and (gm.tm_hour + gm.tm_min / 60.0) >= 20.25:
+            if friday_close_due(now, self.cfg.position.friday_close_utc):
                 log.info("خروج قبل از تعطیلی آخر هفته (Friday Weekend Close Protection): ticket=%d", pos.ticket)
                 self._close_position(pos, ExitReason.TIME_EXIT, pos.current_price)
                 self.notify.status(f"🔒 بستن پوزیشن #{pos.ticket} به دلیل تعطیلی آخر هفته مارکت طلا (Friday Close)")
                 continue
 
             # محافظت اخبار داغ (News Risk-Free Protection): در صورت فعال بودن بلک‌اوت خبر، پوزیشن‌های در سود ریسک‌فری می‌شوند
-            if view_now and view_now.news_blackout and pos.ticket not in self.exits._partial_executed:
-                buffer = 0.20
-                if pos.is_buy and pos.current_price > pos.open_price + buffer:
-                    be_sl = round(pos.open_price + buffer, 2)
-                    if pos.sl < be_sl:
-                        self.mt5.modify_position(pos.ticket, be_sl, pos.tp)
-                        log.info("محافظت اخبار داغ: استاپ پوزیشن #%d به نقطه ورود امن منتقل شد (News Risk-Free)", pos.ticket)
-                        self.notify.status(f"🛡 *محافظت در برابر اسپایک خبر:* استاپ پوزیشن `#{pos.ticket}` به نقطه ورود امن `{be_sl:.2f}` منتقل شد.")
-                elif not pos.is_buy and pos.current_price < pos.open_price - buffer:
-                    be_sl = round(pos.open_price - buffer, 2)
-                    if pos.sl == 0 or pos.sl > be_sl:
-                        self.mt5.modify_position(pos.ticket, be_sl, pos.tp)
-                        log.info("محافظت اخبار داغ: استاپ پوزیشن #%d به نقطه ورود امن منتقل شد (News Risk-Free)", pos.ticket)
-                        self.notify.status(f"🛡 *محافظت در برابر اسپایک خبر:* استاپ پوزیشن `#{pos.ticket}` به نقطه ورود امن `{be_sl:.2f}` منتقل شد.")
+            news_sl = news_riskfree_sl(
+                pos,
+                news_blocked=bool(view_now and view_now.news_blackout),
+                already_partialed=pos.ticket in self.exits._partial_executed,
+                buffer=self.cfg.position.news_riskfree_buffer_points,
+            )
+            if news_sl is not None:
+                self.mt5.modify_position(pos.ticket, news_sl, pos.tp)
+                log.info("محافظت اخبار داغ: استاپ پوزیشن #%d به نقطه ورود امن منتقل شد (News Risk-Free)", pos.ticket)
+                self.notify.status(f"🛡 *محافظت در برابر اسپایک خبر:* استاپ پوزیشن `#{pos.ticket}` به نقطه ورود امن `{news_sl:.2f}` منتقل شد.")
 
             # ATR زنده و استاپ ساختاری سوئینگ برای تریلینگ پیشرفته
             swing_sl = 0.0

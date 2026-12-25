@@ -43,6 +43,16 @@ DEFAULT_TRAILING_TIGHTEN_RR = 3.0
 DEFAULT_TRAILING_ATR_MULT = 2.0
 DEFAULT_TRAILING_ATR_MULT_TIGHT = 1.5
 DEFAULT_PARTIAL_CLOSE_PCT = 50.0
+# ── B2: ثابت‌های حلقهٔ ورود که در entry/hermes.py به‌صورت literal مانده بودند ──
+DEFAULT_SIGNAL_VALID_WINDOW_S = 1200.0          # ۲۰ دقیقه مهلت اعتبار سیگنال کانال
+DEFAULT_WATCHLIST_PULLBACK_TOLERANCE_POINTS = 0.50  # تلورانس لمس trigger_price
+DEFAULT_EMA_TREND_SETUP_MIN_STRENGTH = 0.70     # کف قدرت روند برای ستاپ EMA
+DEFAULT_QML_WATCHLIST_MIN_ATR = 0.50            # کف فاصله تا سطح QML (×ATR)
+DEFAULT_QML_WATCHLIST_MAX_ATR = 2.5             # سقف فاصله تا سطح QML (×ATR)
+DEFAULT_WATCHLIST_TTL_S = 7200.0                # ۲ ساعت عمر آیتم واچ‌لیست
+DEFAULT_BRIDGE_ERROR_THRESHOLD = 3              # تعداد خطای متوالی بریج → احیا
+DEFAULT_FRIDAY_WEEKEND_CLOSE_UTC = 20.25        # b254: بستن اجباری قبل از گپ آخر هفته
+DEFAULT_NEWS_RISKFREE_BUFFER_POINTS = 0.20      # بافر انتقال استاپ به نقطهٔ سربه‌سر در بلک‌اوت خبر
 
 
 @dataclass(frozen=True)
@@ -136,6 +146,14 @@ class EngineCfg:
     extreme_discount_fib: float = 0.20
     signal_premium_fib: float = 0.75       # وتوی سیگنال (plan_from_signal == evaluate_signal)
     signal_discount_fib: float = 0.25
+    # ── B2: ثابت‌های حلقهٔ ورود (قبلاً literal در entry/hermes.py) ──
+    signal_valid_window_s: float = DEFAULT_SIGNAL_VALID_WINDOW_S
+    watchlist_pullback_tolerance_points: float = DEFAULT_WATCHLIST_PULLBACK_TOLERANCE_POINTS
+    ema_trend_setup_min_strength: float = DEFAULT_EMA_TREND_SETUP_MIN_STRENGTH
+    qml_watchlist_min_atr: float = DEFAULT_QML_WATCHLIST_MIN_ATR
+    qml_watchlist_max_atr: float = DEFAULT_QML_WATCHLIST_MAX_ATR
+    watchlist_ttl_s: float = DEFAULT_WATCHLIST_TTL_S
+    bridge_error_threshold: int = DEFAULT_BRIDGE_ERROR_THRESHOLD
 
 
 @dataclass(frozen=True)
@@ -381,6 +399,17 @@ def load_engine_cfg(path: Path = DEFAULT_CONFIG_PATH) -> EngineCfg:
         extreme_discount_fib=_num(pd, "extreme_discount", defaults.extreme_discount_fib),
         signal_premium_fib=_num(pd, "signal_premium", defaults.signal_premium_fib),
         signal_discount_fib=_num(pd, "signal_discount", defaults.signal_discount_fib),
+        # B2: حلقهٔ ورود
+        signal_valid_window_s=_num(e, "signal_valid_window_s", defaults.signal_valid_window_s),
+        watchlist_pullback_tolerance_points=_num(
+            e, "watchlist_pullback_tolerance_points", defaults.watchlist_pullback_tolerance_points),
+        ema_trend_setup_min_strength=_num(
+            e, "ema_trend_setup_min_strength", defaults.ema_trend_setup_min_strength),
+        qml_watchlist_min_atr=_num(e, "qml_watchlist_min_atr", defaults.qml_watchlist_min_atr),
+        qml_watchlist_max_atr=_num(e, "qml_watchlist_max_atr", defaults.qml_watchlist_max_atr),
+        watchlist_ttl_s=_num(e, "watchlist_ttl_s", defaults.watchlist_ttl_s),
+        bridge_error_threshold=_num_int(
+            e, "bridge_error_threshold", defaults.bridge_error_threshold),
     )
 
 

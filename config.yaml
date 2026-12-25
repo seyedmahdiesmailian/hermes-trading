@@ -74,6 +74,14 @@ engine:
     extreme_discount: 0.20
     signal_premium: 0.75     # وتوی سیگنال — plan_from_signal و evaluate_signal یکی شدند
     signal_discount: 0.25
+  # B2: ثابت‌های حلقهٔ ورود (قبلاً literal در entry/hermes.py)
+  signal_valid_window_s: 1200         # ۲۰ دقیقه مهلت اعتبار سیگنال کانال
+  watchlist_pullback_tolerance_points: 0.50  # تلورانس لمس trigger_price واچ‌لیست
+  ema_trend_setup_min_strength: 0.70  # کف قدرت روند برای ستاپ روند-EMA
+  qml_watchlist_min_atr: 0.50         # کف فاصله تا سطح QML (×ATR)
+  qml_watchlist_max_atr: 2.5          # سقف فاصله تا سطح QML (×ATR)
+  watchlist_ttl_s: 7200               # ۲ ساعت عمر آیتم واچ‌لیست
+  bridge_error_threshold: 3           # تعداد خطای متوالی بریج → احیای نگهبان
 
 # ─ـ مدیریت پوزیشن ─────────────────────────────────────
 position:
@@ -88,6 +96,9 @@ position:
   trailing_atr_mult: 2.0        # فاصله ترلینگ استاندارد = ۲.۰×ATR
   trailing_atr_mult_tight: 1.5  # فاصله ترلینگ فشرده = ۱.۵×ATR
   partial_close_pct: 50.0       # درصد حجم بسته‌شده در سیو سود پله‌ای
+  # B2: قوانین خروج زنده (قبلاً literal در entry/hermes.py::_exit_loop)
+  friday_close_utc: 20.25       # b254: بستن اجباری پوزیشن‌ها در این ساعت جمعه (UTC) قبل از گپ آخر هفته
+  news_riskfree_buffer_points: 0.20  # در بلک‌اوت خبر، استاپ پوزیشن در سود به سربه‌سر ± این بافر منتقل می‌شود
 
 # ─ـ ابزار ─────────────────────────────────────────────
 instrument:
