@@ -18,6 +18,12 @@ from pathlib import Path
 
 BASE = Path(__file__).resolve().parent.parent  # b66: code location, not a literal
 sys.path.insert(0, str(BASE))
+try:  # ISP DNS هایجک api.telegram.org می‌کند → پین به IP واقعی با DoH
+    from core.net_dns import install as _install_dns_pin
+
+    _install_dns_pin()
+except Exception:  # noqa: BLE001
+    pass
 
 # V2: Load config directly from .env instead of engines.config
 def _load_env():
@@ -41,13 +47,24 @@ FAIL_THRESHOLD = 3
 
 def bridge_urls() -> tuple[str, str]:
     """V2: Get bridge URL from env."""
-    url = os.getenv('HERMES_BRIDGE_URL', 'http://192.168.10.51:5050').rstrip('/')
+    url = os.getenv('HERMES_BRIDGE_URL', 'http://192.169.22.102:5050').rstrip('/')
     return f"{url}/health", f"{url}/"
 
 
 def _env():
     """V2: Get ops token and chat from env."""
     return os.getenv('TELEGRAM_BOT_TOKEN', ''), os.getenv('TELEGRAM_CHAT_ID', '')
+
+
+def _ops_token() -> str:
+    """توکن ربات ops — V2 refactor ایمپورت engines.config را حذف کرد ولی این دو
+    تابع جا مانده بودند؛ نتیجه: هر آلارم قطعی بریج با NameError می‌مرد و
+    اوتاژ ۲۲–۲۵ دسامبر بی‌صدا ماند."""
+    return os.getenv('AUTOPILOT_REPORT_BOT_TOKEN', '') or os.getenv('TELEGRAM_BOT_TOKEN', '')
+
+
+def _ops_chat() -> str:
+    return os.getenv('AUTOPILOT_REPORT_CHAT_ID', '') or os.getenv('TELEGRAM_CHAT_ID', '')
 
 
 def log(msg: str):
@@ -138,9 +155,9 @@ def main():
     health_url, root_url = bridge_urls()
     ok, text = fetch(health_url)
     healthy = ok and ('true' in text.lower() or 'ok' in text.lower())
-    if not healthy:
-        ok2, text2 = fetch(root_url)
-        healthy = ok2 and 'Hermes' in text2
+    # fallback قدیمی به '/' حذف شد: آن مسیر همیشه 401 است و متن 'Hermes' ندارد،
+    # پس فقط لاگ ویندوز را با «REJECTED GET /» آلوده می‌کرد و آلارم واقعی را در
+    # نویز گم می‌کرد.
 
     st = _load_state()
     if healthy:
@@ -158,16 +175,16 @@ def main():
             st['alerted'] = True
         _save_state(st)
 
-    # b31: daemon liveness (market-hours only, deduped 6h)
-    if _market_open():
-        problem = _daemon_check()
-        now_ts = datetime.now(timezone.utc).timestamp()
-        last_alert = float(st.get('daemon_alerted_at', 0) or 0)
-        if problem and (now_ts - last_alert) > 6 * 3600:
-            send_telegram(f'🔴 دایمون هرمس: {problem}\n{datetime.now(timezone.utc).strftime("%H:%M UTC")}')
-            st['daemon_alerted_at'] = now_ts
-            _save_state(st)
-            log(f'Daemon alert: {problem}')
+    # b31: daemon liveness — ۲۴ ساعته (قبلاً فقط داخل ساعات بازار بود، پس مرگ
+    # دایمون ۲۲–۰۰ UTC بی‌صدا می‌ماند). dedup ۶ ساعته جلوی اسپم را می‌گیرد.
+    problem = _daemon_check()
+    now_ts = datetime.now(timezone.utc).timestamp()
+    last_alert = float(st.get('daemon_alerted_at', 0) or 0)
+    if problem and (now_ts - last_alert) > 6 * 3600:
+        send_telegram(f'🔴 دایمون هرمس: {problem}\n{datetime.now(timezone.utc).strftime("%H:%M UTC")}')
+        st['daemon_alerted_at'] = now_ts
+        _save_state(st)
+        log(f'Daemon alert: {problem}')
 
     return 0 if healthy else 1
 
