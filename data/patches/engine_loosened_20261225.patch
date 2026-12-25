@@ -1,0 +1,201 @@
+diff --git a/core/engine.py b/core/engine.py
+index 3198cdd..1957978 100644
+--- a/core/engine.py
++++ b/core/engine.py
+@@ -343,9 +343,9 @@ class Engine:
+         if view.news_blackout or not view.smc or len(candles) < 30:
+             return None
+ 
+-        # فیلتر فاز رنج مرده (Dead Range Filter): وتوی ورود ستاپ‌های خودکار در رنج‌های فلت بدون جهت
++        # فیلتر فاز رنج مرده (Dead Range Filter): وتوی ورود ستاپ‌های خودکار در رنج‌های فلت با نوسان ضعیف
+         if view.trend == "ranging" and view.trend_strength < 0.12:
+-            log.info("ستاپ SMC رد شد: بازار در فاز رنج مرده یا شتاب ضعیف (str=%.2f < 0.12)", view.trend_strength)
++            log.info("ستاپ SMC رد شد: بازار در فاز رنج مرده (str=%.2f < 0.12)", view.trend_strength)
+             return None
+ 
+         # فیلتر ساعات پرریسک نوسانی و اخبار کلان (12, 15, 18, 20 UTC)
+@@ -358,8 +358,6 @@ class Engine:
+         entry = view.last_price
+         smc = view.smc
+         buffer = round(view.atr * 0.15, 2)
+-        sl_buf_buy = max(round(view.atr * 0.25, 2), 0.40)
+-        sl_buf_sell = max(round(view.atr * 0.25, 2), 0.40) + round(view.spread, 2)
+ 
+         # هماهنگی با روند کلان تایم‌فریم بالاتر (H1 Trend Filter)
+         h1_bias = "NEUTRAL"
+@@ -421,7 +419,7 @@ class Engine:
+                 else:
+                     min_stop = round(view.atr * 1.2, 2)
+                     max_stop = round(view.atr * 2.5, 2)
+-                    sl = round(qml.invalidation + sl_buf_sell, 2)
++                    sl = round(qml.invalidation + buffer, 2)
+                     if (sl - entry) < min_stop:
+                         sl = round(entry + min_stop, 2)
+                     if (sl - entry) <= max_stop:
+@@ -451,7 +449,7 @@ class Engine:
+                 else:
+                     min_stop = round(view.atr * 1.2, 2)
+                     max_stop = round(view.atr * 2.5, 2)
+-                    sl = round(qml.invalidation - sl_buf_buy, 2)
++                    sl = round(qml.invalidation - buffer, 2)
+                     if (entry - sl) < min_stop:
+                         sl = round(entry - min_stop, 2)
+                     if (entry - sl) <= max_stop:
+@@ -536,32 +534,18 @@ class Engine:
+         unmitigated_obs = [ob for ob in smc.unmitigated_obs if not ob.mitigated]
+         if unmitigated_obs:
+             last_c = candles[-1]
+-            n_candles = len(candles)
+             for ob in unmitigated_obs[::-1]:
+-                # اردر بلاک نباید در کندل جاری یا بلافاصله قبل از آن تشکیل شده باشد
+-                if ob.bar_index + 1 >= n_candles - 1:
+-                    continue
+-
+-                # فیلتر ساعات کم‌حجم لندن فیکس / بعدازظهر نیویورک برای Order Block (ساعت ۱۷ UTC)
+-                if candles[-1].time > 100000000:
+-                    t_utc = int(candles[-1].time // 3600 % 24)
+-                    if t_utc == 17:
+-                        continue
+-
+                 allow_buy_ob = (is_overall_bullish or (view.trend == "bullish" and h1_bias != "BEARISH")) or smc.zone == ZoneType.DISCOUNT
+                 allow_sell_ob = (is_overall_bearish or (view.trend == "bearish" and h1_bias != "BULLISH")) or smc.zone == ZoneType.PREMIUM
+ 
+                 if ob.ob_type.value == "BULLISH" and allow_buy_ob:
+-                    if is_overall_bearish or h1_bias == "BEARISH" or smc.bias == "bearish":
++                    if is_overall_bearish or h1_bias == "BEARISH":
+                         log.info("ستاپ SMC رد شد: خرید Order Block در تضاد با روند نزولی بازار")
+                         continue
+-                    if smc.zone == ZoneType.PREMIUM and smc.fib_level > 0.80:
+-                        log.info("ستاپ SMC رد شد: خرید Order Block در سقف رنج (Fib %.2f) پرریسک است", smc.fib_level)
+-                        continue
+-                    if (ob.bottom - buffer <= entry <= ob.top + buffer) and last_c.low <= ob.top and last_c.close >= ob.midpoint:
++                    if last_c.low <= ob.top and last_c.close >= ob.midpoint:
+                         min_stop = round(view.atr * 1.2, 2)
+                         max_stop = round(view.atr * 2.2, 2)
+-                        sl = round(ob.bottom - sl_buf_buy, 2)
++                        sl = round(ob.bottom - buffer, 2)
+                         if (entry - sl) < min_stop:
+                             sl = round(entry - min_stop, 2)
+                         if (entry - sl) <= max_stop:
+@@ -584,16 +568,13 @@ class Engine:
+                             )
+ 
+                 elif ob.ob_type.value == "BEARISH" and allow_sell_ob:
+-                    if is_overall_bullish or h1_bias == "BULLISH" or smc.bias == "bullish":
++                    if is_overall_bullish or h1_bias == "BULLISH":
+                         log.info("ستاپ SMC رد شد: فروش Order Block در تضاد با روند صعودی بازار")
+                         continue
+-                    if smc.zone == ZoneType.DISCOUNT and smc.fib_level < 0.20:
+-                        log.info("ستاپ SMC رد شد: فروش Order Block در کف رنج (Fib %.2f) پرریسک است", smc.fib_level)
+-                        continue
+-                    if (ob.bottom - buffer <= entry <= ob.top + buffer) and last_c.high >= ob.bottom and last_c.close <= ob.midpoint:
++                    if last_c.high >= ob.bottom and last_c.close <= ob.midpoint:
+                         min_stop = round(view.atr * 1.2, 2)
+                         max_stop = round(view.atr * 2.2, 2)
+-                        sl = round(ob.top + sl_buf_sell, 2)
++                        sl = round(ob.top + buffer, 2)
+                         if (sl - entry) < min_stop:
+                             sl = round(entry + min_stop, 2)
+                         if (sl - entry) <= max_stop:
+@@ -624,7 +605,7 @@ class Engine:
+                         if h1_bias != "BEARISH":
+                             min_stop = round(view.atr * 1.2, 2)
+                             max_stop = round(view.atr * 2.2, 2)
+-                            sl = round(ftr.base_bottom - sl_buf_buy, 2)
++                            sl = round(ftr.base_bottom - buffer, 2)
+                             if (entry - sl) < min_stop:
+                                 sl = round(entry - min_stop, 2)
+                             if (entry - sl) <= max_stop:
+@@ -651,7 +632,7 @@ class Engine:
+                         if h1_bias != "BULLISH":
+                             min_stop = round(view.atr * 1.2, 2)
+                             max_stop = round(view.atr * 2.2, 2)
+-                            sl = round(ftr.base_top + sl_buf_sell, 2)
++                            sl = round(ftr.base_top + buffer, 2)
+                             if (sl - entry) < min_stop:
+                                 sl = round(entry + min_stop, 2)
+                             if (sl - entry) <= max_stop:
+@@ -675,39 +656,21 @@ class Engine:
+ 
+         # ── ۵. ستاپ برخورد به شکاف ارزش منصفانه (Fair Value Gap - FVG Retest) ──
+         unfilled_fvgs = [f for f in smc.unfilled_fvgs if not f.filled]
+-        if unfilled_fvgs and (view.trend != "ranging" or is_overall_bullish or is_overall_bearish or view.trend_strength >= 0.30):
+-            # فیلتر ساعات کم‌حجم و رنج نوسانی آسیا برای FVG ادامه‌دهنده (ساعات ۰۲، ۰۳، ۰۴ UTC)
+-            if candles[-1].time > 100000000:
+-                t_utc = int(candles[-1].time // 3600 % 24)
+-                if t_utc in (2, 3, 4):
+-                    return None
+-
++        if unfilled_fvgs:
+             last_c = candles[-1]
+-            n_candles = len(candles)
+             for fvg in unfilled_fvgs[::-1]:
+-                # شکاف نباید در کندل جاری یا بلافاصله قبل از آن تشکیل شده باشد (جلوگیری از ورود زودهنگام روی کندل ضربه‌ای)
+-                if fvg.bar_index + 1 >= n_candles - 1:
+-                    continue
+-
+-                # در فاز رنج، شتاب روند باید حداقل ۰.۲۰ باشد تا مانع گیرافتادن در تله‌های نقدینگی شود
+-                if view.trend == "ranging" and view.trend_strength < 0.20:
+-                    continue
+-
+-                allow_buy_fvg = (is_overall_bullish or (view.is_trending and view.trend == "bullish" and h1_bias != "BEARISH")) or smc.zone == ZoneType.DISCOUNT
+-                allow_sell_fvg = (is_overall_bearish or (view.is_trending and view.trend == "bearish" and h1_bias != "BULLISH")) or smc.zone == ZoneType.PREMIUM
++                allow_buy_fvg = (is_overall_bullish or (view.trend == "bullish" and h1_bias != "BEARISH")) or smc.zone == ZoneType.DISCOUNT
++                allow_sell_fvg = (is_overall_bearish or (view.trend == "bearish" and h1_bias != "BULLISH")) or smc.zone == ZoneType.PREMIUM
+ 
+                 if fvg.fvg_type.value == "BULLISH" and allow_buy_fvg:
+-                    if is_overall_bearish or h1_bias == "BEARISH" or view.trend == "bearish" or smc.bias == "bearish":
++                    if is_overall_bearish or h1_bias == "BEARISH" or view.trend == "bearish":
+                         log.info("ستاپ SMC رد شد: خرید FVG در تضاد با روند نزولی بازار")
+                         continue
+-                    if smc.zone == ZoneType.PREMIUM and smc.fib_level > 0.80:
+-                        log.info("ستاپ SMC رد شد: خرید FVG در سقف رنج (Fib %.2f) پرریسک است", smc.fib_level)
+-                        continue
+-                    # b247: Consequent Encroachment 50% و ورود در مجاورت گپ بدون تعقیب قیمت در اوج
+-                    if (fvg.bottom <= entry <= fvg.top + buffer) and last_c.low <= fvg.top and last_c.close >= fvg.midpoint:
++                    # b247: Consequent Encroachment 50% - عدم بسته‌شدن زیر نقطه تعادل FVG
++                    if last_c.low <= fvg.top and last_c.close >= fvg.midpoint:
+                         min_stop = round(view.atr * 1.2, 2)
+                         max_stop = round(view.atr * 2.2, 2)
+-                        sl = round(fvg.bottom - sl_buf_buy, 2)
++                        sl = round(fvg.bottom - buffer, 2)
+                         if (entry - sl) < min_stop:
+                             sl = round(entry - min_stop, 2)
+                         if (entry - sl) <= max_stop:
+@@ -730,23 +693,19 @@ class Engine:
+                             )
+ 
+                 elif fvg.fvg_type.value == "BEARISH" and allow_sell_fvg:
+-                    if is_overall_bullish or h1_bias == "BULLISH" or view.trend == "bullish" or smc.bias == "bullish":
++                    if is_overall_bullish or h1_bias == "BULLISH" or view.trend == "bullish":
+                         log.info("ستاپ SMC رد شد: فروش FVG در تضاد با روند صعودی بازار")
+                         continue
+-                    if smc.zone == ZoneType.DISCOUNT and smc.fib_level < 0.20:
+-                        log.info("ستاپ SMC رد شد: فروش FVG در کف رنج (Fib %.2f) پرریسک است", smc.fib_level)
+-                        continue
+-                    # b247: Consequent Encroachment 50% و ورود در مجاورت گپ بدون تعقیب قیمت در کف
+-                    if (fvg.bottom - buffer <= entry <= fvg.top) and last_c.high >= fvg.bottom and last_c.close <= fvg.midpoint:
++                    # b247: Consequent Encroachment 50% - عدم بسته‌شدن بالای نقطه تعادل FVG
++                    if last_c.high >= fvg.bottom and last_c.close <= fvg.midpoint:
+                         min_stop = round(view.atr * 1.2, 2)
+                         max_stop = round(view.atr * 2.2, 2)
+-                        sl = round(fvg.top + sl_buf_sell, 2)
++                        sl = round(fvg.top + buffer, 2)
+                         if (sl - entry) < min_stop:
+                             sl = round(entry + min_stop, 2)
+                         if (sl - entry) <= max_stop:
+                             tp = round(entry - (sl - entry) * 2.0, 2)
+                             rr = round(abs(entry - tp) / max(0.1, abs(sl - entry)), 2)
+-                            zone_desc = "پرمیوم" if smc.zone == ZoneType.PREMIUM else "تعادلی"
+                             return Plan(
+                                 plan_id=f"smc-fvg-{int(candles[-1].time)}",
+                                 symbol="XAUUSD",
+@@ -760,7 +719,7 @@ class Engine:
+                                 timeframe=timeframe,
+                                 rr=rr,
+                                 confidence=0.90,
+-                                reasoning=f"SMC Bearish FVG: تست عدم تعادل نقدینگی [{fvg.bottom:,.2f} - {fvg.top:,.2f}] در محدوده {zone_desc}",
++                                reasoning=f"SMC Bearish FVG: تست عدم تعادل نقدینگی [{fvg.bottom:,.2f} - {fvg.top:,.2f}] در محدوده پرمیوم",
+                             )
+ 
+         return None

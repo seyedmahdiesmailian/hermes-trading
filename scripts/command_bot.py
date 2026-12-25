@@ -27,6 +27,14 @@ import yaml
 BASE_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BASE_DIR))
 
+# ISP DNS هایجک api.telegram.org می‌کند → پین به IP واقعی با DoH
+try:
+    from core.net_dns import install as _install_dns_pin
+
+    _install_dns_pin()
+except Exception:  # noqa: BLE001
+    pass
+
 # بارگذاری متغیرهای محیطی
 ENV_FILE = BASE_DIR / ".env"
 if ENV_FILE.exists():
@@ -38,7 +46,7 @@ if ENV_FILE.exists():
 
 TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
 TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "")
-BRIDGE_URL = os.getenv("HERMES_BRIDGE_URL", "http://192.168.10.51:5050").rstrip("/")
+BRIDGE_URL = os.getenv("HERMES_BRIDGE_URL", "http://192.169.22.102:5050").rstrip("/")
 BRIDGE_TOKEN = os.getenv("HERMES_BRIDGE_TOKEN", "")
 DB_PATH = BASE_DIR / "data" / "hermes.db"
 CONFIG_PATH = BASE_DIR / "config.yaml"

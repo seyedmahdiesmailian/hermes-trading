@@ -12,13 +12,13 @@ from adapters.watchdog import RemoteMT5Watchdog, load_watchdog_from_env
 class TestRemoteMT5Watchdog:
     def test_init_and_config(self):
         wd = RemoteMT5Watchdog(
-            bridge_url="http://192.168.10.51:5050",
+            bridge_url="http://192.169.22.102:5050",
             bridge_token="secret",
-            win_host="192.168.10.51",
+            win_host="192.169.22.102",
             win_user="Administrator",
             win_pass="password",
         )
-        assert wd._bridge_url == "http://192.168.10.51:5050"
+        assert wd._bridge_url == "http://192.169.22.102:5050"
         assert wd._win_user == "Administrator"
         assert wd._consecutive_failures == 0
 
@@ -55,4 +55,4 @@ class TestRemoteMT5Watchdog:
     def test_load_watchdog_from_env(self):
         wd = load_watchdog_from_env()
         assert wd is not None
-        assert wd._win_host == "192.168.10.51"
+        assert wd._win_host == "192.169.22.102"

@@ -27,9 +27,9 @@ class RemoteMT5Watchdog:
 
     def __init__(
         self,
-        bridge_url: str = "http://192.168.10.51:5050",
+        bridge_url: str = "http://192.169.22.102:5050",
         bridge_token: str = "",
-        win_host: str = "192.168.10.51",
+        win_host: str = "192.169.22.102",
         win_user: str = "Administrator",
         win_pass: str = "",
     ):
@@ -173,9 +173,9 @@ def load_watchdog_from_env() -> RemoteMT5Watchdog:
     env_file = ROOT / ".env"
     token = ""
     win_pass = ""
-    win_host = "192.168.10.51"
+    win_host = "192.169.22.102"
     win_user = "Administrator"
-    bridge_url = "http://192.168.10.51:5050"
+    bridge_url = "http://192.169.22.102:5050"
 
     if env_file.exists():
         for line in env_file.read_text(encoding="utf-8").splitlines():

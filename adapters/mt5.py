@@ -63,6 +63,7 @@ RETCODE_DESCRIPTIONS: dict[int, str] = {
     10023: "ORDER_CHANGED — وضعیت سفارش تغییر کرده است",
     10024: "TOO_MANY_REQUESTS — تعداد درخواست‌ها بیش از حد مجاز است",
     10025: "NO_CHANGES — هیچ تغییری در سطوح استاپ یا قیمت داده نشد",
+    10031: "NO_CHANGES — سطوح استاپ ارسالی بدون تغییر است",
     10026: "AUTOTRADING_DISABLED_SERVER — اتوتریدینگ در سرور بروکر غیرفعال است",
     10027: "AUTOTRADING_DISABLED_CLIENT — دکمه اتوتریدینگ در متاتریدر خاموش است",
     10028: "CONNECTION_LOST — اتصال ترمینال به سرور بروکر قطع است",
@@ -489,6 +490,8 @@ class Mt5Adapter:
             return True
 
         d = self._post("/api/modify", {"ticket": ticket, "sl": sl, "tp": tp})
+        if d.get("retcode") in (10025, 10031):
+            return True
         self._requireOk(d, "/api/modify")
         return True
 

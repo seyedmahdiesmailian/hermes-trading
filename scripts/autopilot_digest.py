@@ -18,6 +18,12 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+try:  # ISP DNS هایجک api.telegram.org می‌کند → پین به IP واقعی با DoH
+    from core.net_dns import install as _install_dns_pin
+
+    _install_dns_pin()
+except Exception:  # noqa: BLE001
+    pass
 try:
     from dotenv import load_dotenv
 except ImportError:

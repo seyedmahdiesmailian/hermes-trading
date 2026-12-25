@@ -19,6 +19,13 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent  # b66: code location, not a literal
 sys.path.insert(0, str(ROOT))
+try:  # ISP DNS هایجک api.telegram.org می‌کند → پین به IP واقعی با DoH
+    from core.net_dns import install as _install_dns_pin
+
+    _install_dns_pin()
+except Exception:  # noqa: BLE001
+    pass
+
 from env_loader import load_dotenv  # noqa: E402
 load_dotenv(ROOT / '.env')
 

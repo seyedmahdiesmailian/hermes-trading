@@ -118,7 +118,7 @@ class _BridgeClient:
 
 
 def _get_bridge():
-    url = os.getenv("HERMES_BRIDGE_URL", "http://192.168.10.51:5050")
+    url = os.getenv("HERMES_BRIDGE_URL", "http://192.169.22.102:5050")
     token = os.getenv("HERMES_BRIDGE_TOKEN", "")
     client = _BridgeClient(url, token)
     acct = client.get_account()
@@ -664,13 +664,13 @@ def panel_sys() -> tuple[str, list]:
         "",
         "━━━━━━━━━━━━━━━━━━━━",
         "🐧 <b>سرور لینوکس (مغز متفکر — Ubuntu 24)</b>",
-        f"• <b>آی‌پی:</b> <code>192.168.10.18</code>",
+        f"• <b>آی‌پی:</b> <code>192.169.22.103</code>",
         f"• <b>CPU Load:</b> <code>{load_str}</code>",
         f"• <b>RAM آزاد:</b> <code>{free_ram} MB</code>",
         f"• <b>فضای دیسک آزاد:</b> <code>{disk_free}</code>",
         "",
         "🪟 <b>سرور ویندوز (بازوی اجرایی MT5)</b>",
-        f"• <b>آدرس بریج:</b> <code>192.168.10.51:5050</code>",
+        f"• <b>آدرس بریج:</b> <code>192.169.22.102:5050</code>",
         f"• <b>وضعیت اتصال:</b> {'🟢 آنلاین' if bridge_ok else '🔴 قطعی'}",
         f"• <b>تاخیر پینگ (Latency):</b> <code>{ping_ms:.1f} ms</code>" if ping_ms >= 0 else "• <b>پینگ:</b> 🔴 ناموفق",
         f"• <b>حساب معاملاتی:</b> <code>{acct.get('login', '10382667')}</code>",

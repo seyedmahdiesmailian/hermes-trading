@@ -81,7 +81,7 @@ def check_mt5_bridge() -> dict:
                 token = line.split("=", 1)[1].strip()
 
     cfg_file = ROOT / "config.yaml"
-    bridge_url = "http://192.168.10.51:5050"
+    bridge_url = "http://192.169.22.102:5050"
     if cfg_file.exists():
         try:
             cfg = yaml.safe_load(cfg_file.read_text())

@@ -14,6 +14,14 @@ import requests
 # اجبار استفاده از IPv4 برای ارتباط با تلگرام در لینوکس (حل ارور Errno 101 Network unreachable روی سرور)
 urllib3_cn.allowed_gai_family = lambda: socket.AF_INET
 
+# ISP DNS هایجک api.telegram.org می‌کند → پین به IP واقعی با DoH (اوتاژ ۲۲–۲۵ دسامبر)
+try:
+    from core.net_dns import install as _install_dns_pin
+
+    _install_dns_pin()
+except Exception:  # noqa: BLE001 — نوتيفاي نباید به‌خاطر DNS بخوابد
+    pass
+
 log = logging.getLogger(__name__)
 
 

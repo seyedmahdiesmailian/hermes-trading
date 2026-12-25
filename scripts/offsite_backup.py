@@ -44,7 +44,7 @@ def _env(name: str, default: str = "") -> str:
 
 
 def _win_host() -> str:
-    return _env("WIN_HOST") or _env("HERMES_WIN_IP", "192.168.10.51")
+    return _env("WIN_HOST") or _env("HERMES_WIN_IP", "192.169.22.102")
 
 
 def _win_user() -> str:
@@ -60,7 +60,7 @@ def _win_backup_dir() -> str:
 
 
 def _lan_ip() -> str:
-    return _env("HERMES_LAN_IP", "192.168.10.18")
+    return _env("HERMES_LAN_IP", "192.169.22.103")
 
 
 WIN_HOST = _win_host()
