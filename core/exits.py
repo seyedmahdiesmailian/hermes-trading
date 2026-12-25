@@ -16,12 +16,21 @@ import time
 from typing import Callable, Optional, Set
 
 from core.entities import BrokerPosition, ExitReason
-from core.params import PositionCfg
+from core.params import (
+    PositionCfg,
+    DEFAULT_BREAKEVEN_BUFFER_POINTS,
+    DEFAULT_TRAILING_TIGHTEN_RR,
+    DEFAULT_TRAILING_ATR_MULT,
+    DEFAULT_TRAILING_ATR_MULT_TIGHT,
+    DEFAULT_PARTIAL_CLOSE_PCT,
+)
 
 log = logging.getLogger(__name__)
 
 # بافر اسپرد و کمیسیون برای خروج در نقطه سر‌به‌سر (دلار بر اونس)
-BREAKEVEN_BUFFER_POINTS = 0.15
+# B3: مقدار واقعی از config.yaml → position.breakeven_buffer_points خوانده می‌شود؛
+# این ثابت فقط نام پیش‌فرض تاریخی را برای مصرف‌کنندگان قدیمی نگه می‌دارد.
+BREAKEVEN_BUFFER_POINTS = DEFAULT_BREAKEVEN_BUFFER_POINTS
 
 
 class ExitManager:
@@ -162,12 +171,13 @@ class ExitManager:
             return
 
         # مرحله دوم و سوم سود (رسیدن به حد ترلینگ): ترلینگ با تضمین راچت بالای نقطه ورود
-        if r_achieved < 3.0:
-            trail_dist = atr * 2.0  # ترلینگ استاندارد
+        tighten_rr = getattr(self._cfg, "trailing_tighten_rr", DEFAULT_TRAILING_TIGHTEN_RR)
+        if r_achieved < tighten_rr:
+            trail_dist = atr * getattr(self._cfg, "trailing_atr_mult", DEFAULT_TRAILING_ATR_MULT)  # ترلینگ استاندارد
         else:
-            trail_dist = atr * 1.5  # ترلینگ فشرده برای صید سقف/کف
+            trail_dist = atr * getattr(self._cfg, "trailing_atr_mult_tight", DEFAULT_TRAILING_ATR_MULT_TIGHT)  # ترلینگ فشرده برای صید سقف/کف
 
-        buffer = BREAKEVEN_BUFFER_POINTS
+        buffer = getattr(self._cfg, "breakeven_buffer_points", DEFAULT_BREAKEVEN_BUFFER_POINTS)
         if pos.is_buy:
             new_sl = round(pos.current_price - trail_dist, 2)
             # b251: اگر استاپ ساختاری سوئینگ معتبر باشد، استاپ را به بالاترین سطح ایمن ارتقا بده
@@ -193,7 +203,7 @@ class ExitManager:
 
     def _apply_breakeven_with_buffer(self, pos: BrokerPosition) -> None:
         """انتقال استاپ به نقطه ورود به علاوه بافر پوشش کمیسیون."""
-        buffer = BREAKEVEN_BUFFER_POINTS
+        buffer = getattr(self._cfg, "breakeven_buffer_points", DEFAULT_BREAKEVEN_BUFFER_POINTS)
         if pos.is_buy:
             target_be = round(pos.open_price + buffer, 2)
             # استاپ فقط به سمت سود می‌تواند حرکت کند و نباید از قیمت جاری بالاتر برود
@@ -212,8 +222,9 @@ class ExitManager:
             return
 
         if self._on_partial is not None:
-            log.info("partial close triggered for ticket=%d (50%% volume)", pos.ticket)
-            self._on_partial(pos.ticket, 50.0)
+            pct = getattr(self._cfg, "partial_close_pct", DEFAULT_PARTIAL_CLOSE_PCT)
+            log.info("partial close triggered for ticket=%d (%.0f%% volume)", pos.ticket, pct)
+            self._on_partial(pos.ticket, pct)
             self._partial_executed.add(pos.ticket)
 
     # ── متدهای کمکی ──────────────────────────────────────
@@ -245,14 +256,13 @@ class ExitManager:
                 except TypeError:
                     self._on_modify(pos.ticket, rounded_sl)
 
-    @staticmethod
-    def _trail_sl_with_tp(pos: BrokerPosition) -> float | None:
+    def _trail_sl_with_tp(self, pos: BrokerPosition) -> float | None:
         """محاسبه ترلینگ استاپ برای پلن‌های تارگت‌دار."""
         dist = abs(pos.tp - pos.current_price) * 0.5
         if dist <= 0:
             return None
 
-        buffer = BREAKEVEN_BUFFER_POINTS
+        buffer = getattr(self._cfg, "breakeven_buffer_points", DEFAULT_BREAKEVEN_BUFFER_POINTS)
         if pos.is_buy:
             new_sl = pos.current_price - dist
             # تضمین اینکه استاپ ترلینگ هرگز عقب‌تر از Breakeven+buffer نرود

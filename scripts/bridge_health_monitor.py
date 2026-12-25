@@ -18,6 +18,8 @@ from pathlib import Path
 
 BASE = Path(__file__).resolve().parent.parent  # b66: code location, not a literal
 sys.path.insert(0, str(BASE))
+
+from core import hostcfg  # noqa: E402  (F3: single source for the bridge address)
 try:  # ISP DNS هایجک api.telegram.org می‌کند → پین به IP واقعی با DoH
     from core.net_dns import install as _install_dns_pin
 
@@ -47,7 +49,7 @@ FAIL_THRESHOLD = 3
 
 def bridge_urls() -> tuple[str, str]:
     """V2: Get bridge URL from env."""
-    url = os.getenv('HERMES_BRIDGE_URL', 'http://192.169.22.102:5050').rstrip('/')
+    url = hostcfg.bridge_url()
     return f"{url}/health", f"{url}/"
 
 
@@ -82,11 +84,17 @@ def fetch(url: str, timeout=5) -> tuple[bool, str]:
         return False, str(e)
 
 
-def send_telegram(text: str):
+def send_telegram(text: str) -> bool:
+    """C8: خروجی bool برگرداند — «فرستادم» و «نرسید» نباید یکی به نظر برسند.
+
+    خطای ارسال در state ثبت می‌شود (`alerts_failed`, `last_send_error`) و در
+    لاگ هم صریح می‌آید، ولی هیچ‌وقت باعث حلقه‌ی آلارم نمی‌شود.
+    """
     token = _ops_token()
     chat = _ops_chat()
     if not token:
-        return
+        _record_send(False, 'no token')
+        return False
     try:
         data = urllib.parse.urlencode({
             'chat_id': chat, 'text': text,
@@ -95,8 +103,37 @@ def send_telegram(text: str):
         urllib.request.urlopen(
             urllib.request.Request(f'https://api.telegram.org/bot{token}/sendMessage', data=data),
             timeout=10)
-    except Exception:
-        pass  # never loop alerts on send failure
+        _record_send(True)
+        return True
+    except Exception as e:  # noqa: BLE001 — never loop alerts on send failure
+        log(f'ALERT SEND FAILED: {str(e)[:200]}')
+        _record_send(False, str(e))
+        return False
+
+
+# C8: نتیجه‌ی هر تلاش ارسال در همین اجرا — main() آن را در state ذخیره می‌کند.
+_SEND_RESULTS: list[tuple[bool, str]] = []
+
+
+def _record_send(ok: bool, error: str = '') -> None:
+    _SEND_RESULTS.append((ok, error[:200]))
+
+
+def _drain_send_results(state: dict) -> None:
+    """شمارنده‌های ارسال را روی state محاسبه‌ی مجدد می‌کند (persist در state)."""
+    if not _SEND_RESULTS:
+        return
+    sent = sum(1 for ok, _ in _SEND_RESULTS if ok)
+    failed = [(e or 'unknown') for ok, e in _SEND_RESULTS if not ok]
+    state['alerts_sent'] = int(state.get('alerts_sent', 0)) + sent
+    state['alerts_failed'] = int(state.get('alerts_failed', 0)) + len(failed)
+    state['last_send_ok'] = not failed
+    if failed:
+        state['last_send_error'] = failed[-1]
+        state['last_send_failed_at'] = datetime.now(timezone.utc).timestamp()
+    elif sent:
+        state['last_send_error'] = ''
+    _SEND_RESULTS.clear()
 
 
 def _load_state() -> dict:
@@ -152,6 +189,7 @@ def _market_open() -> bool:
 
 def main():
     _env()
+    _SEND_RESULTS.clear()
     health_url, root_url = bridge_urls()
     ok, text = fetch(health_url)
     healthy = ok and ('true' in text.lower() or 'ok' in text.lower())
@@ -160,31 +198,35 @@ def main():
     # نویز گم می‌کرد.
 
     st = _load_state()
+    now_ts = datetime.now(timezone.utc).timestamp()
+    st['last_run_ts'] = now_ts
     if healthy:
         log('Bridge health OK')
         if st.get('alerted'):
             send_telegram('✅ بریج MT5 برگشت (health OK)')
-        # keep daemon_alerted_at (b31) — dedup window must survive healthy ticks
-        _save_state({'fails': 0, 'alerted': False,
-                     'daemon_alerted_at': st.get('daemon_alerted_at', 0)})
+        # keep daemon_alerted_at (b31) and C8 send counters — dedup window and
+        # delivery accounting must survive healthy ticks
+        st['fails'] = 0
+        st['alerted'] = False
     else:
         st['fails'] = int(st.get('fails', 0)) + 1
         log(f'Bridge BAD ({st["fails"]}x consecutive) health={text[:150]}')
         if st['fails'] >= FAIL_THRESHOLD and not st.get('alerted'):
             send_telegram(f'⚠️ بریج MT5 قطع است ({st["fails"]} بررسی متوالی ناموفق)\n{datetime.now(timezone.utc).strftime("%H:%M UTC")}\nبررسی: ترمینال MT5 روی ویندوز / C:\\Temp\\bridge.py')
             st['alerted'] = True
-        _save_state(st)
+    _drain_send_results(st)
+    _save_state(st)
 
     # b31: daemon liveness — ۲۴ ساعته (قبلاً فقط داخل ساعات بازار بود، پس مرگ
     # دایمون ۲۲–۰۰ UTC بی‌صدا می‌ماند). dedup ۶ ساعته جلوی اسپم را می‌گیرد.
     problem = _daemon_check()
-    now_ts = datetime.now(timezone.utc).timestamp()
     last_alert = float(st.get('daemon_alerted_at', 0) or 0)
     if problem and (now_ts - last_alert) > 6 * 3600:
         send_telegram(f'🔴 دایمون هرمس: {problem}\n{datetime.now(timezone.utc).strftime("%H:%M UTC")}')
         st['daemon_alerted_at'] = now_ts
-        _save_state(st)
         log(f'Daemon alert: {problem}')
+        _drain_send_results(st)
+        _save_state(st)
 
     return 0 if healthy else 1
 

@@ -1,6 +1,12 @@
 # 📊 Phase 0 Progress Report
 ## تاریخ: 2026-10-15
 
+> ⚠️ **این فایل یک snapshot تاریخی از ۲۰۲۶-۱۰-۱۵ است** و وضعیت فعلی سیستم را
+> توصیف نمی‌کند (بازنویسی معماری به «یک پروسه» بعد از این تاریخ انجام شد).
+> مرجع وضعیت فعلی: `docs/FIX_BACKLOG.md` (بدهی‌ها) و `docs/DEPLOY.md` (نصب واقعی).
+> مواردی که در همین فایل کهنه‌اند: `database/schema.sql`، `database/db.py`،
+> `brain/`، `engines/*`، سرویس‌های `hermes-*-v2` — هیچ‌کدام دیگر وجود ندارند.
+
 ---
 
 ## ✅ کارهای انجام شده
@@ -8,10 +14,16 @@
 ### 1. تحلیل کامل سیستم
 - [x] بررسی V1 (legacy_v1/) - 31 ماژول، 11,443 خط
 - [x] بررسی V2 (brain/) - Clean Architecture، ناقص
-- [x] شناسایی services فعال:
-  - `hermes-signal-v2.service` ✅ (6 روز uptime)
-  - `hermes-position-v2.service` ✅ (6 روز uptime)
+- [x] شناسایی سرویس‌های فعال در آن تاریخ:
+  - `hermes-signal-v2.service` ✅ (۶ روز uptime) — **مرده؛ امروز وجود ندارد**
+  - `hermes-position-v2.service` ✅ (۶ روز uptime) — **مرده؛ امروز وجود ندارد**
 - [x] تشخیص وضعیت: دو سیستم موازی (V1 + V2)
+
+**واقعیت امروز (۲۰۲۶-۱۲-۲۵):** یک دیمن `hermes-daemon.service`
+(`entry/hermes.py`) هر دو نقش position/signal را دارد؛ سرویس‌های زندهٔ کاربر:
+`hermes-daemon`، `hermes-dashboard`، `hermes-command-bot`، `hermes-forwarder`،
+`hermes-webui`، `hermes-gateway`، `omniroute`. فهرست زندهٔ یونیت‌ها در
+`~/.config/systemd/user/` است و آینهٔ مرجع در `ops/systemd/`.
 
 ### 2. مستندات
 - [x] `ANALYSIS_FINAL.md` - تحلیل جامع معماری

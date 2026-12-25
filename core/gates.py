@@ -24,12 +24,30 @@ from decimal import Decimal
 from typing import Optional
 
 from core.entities import AccountState, BrokerPosition, Plan, SetupGrade, Side
-from core.params import Gates
+from core.params import (
+    Gates,
+    INSTRUMENT_CFG,
+    DEFAULT_LOSS_COOLDOWN_MINUTES,
+    DEFAULT_MAX_CONSECUTIVE_LOSSES,
+    DEFAULT_MAX_CONCURRENT_POSITIONS,
+    DEFAULT_MIN_ATR_STOP_MULT_SMC,
+    DEFAULT_MIN_ATR_STOP_MULT_SIGNAL,
+    DEFAULT_MIN_ATR_STOP_MULT_WATCHLIST,
+    DEFAULT_FRIDAY_CUTOFF_UTC,
+    DEFAULT_SUNDAY_REOPEN_UTC,
+    DEFAULT_ROLLOVER_START_UTC,
+    DEFAULT_ROLLOVER_END_UTC,
+    DEFAULT_CHANNEL_PRUNE_MIN_TRADES,
+    DEFAULT_CHANNEL_PRUNE_MIN_WIN_RATE,
+    DEFAULT_CHANNEL_PRUNE_MAX_PNL,
+    is_floor_exempt_source,
+)
 
 log = logging.getLogger(__name__)
 
 # XAUUSD: 1 لات = 100 اونس → 1.0 حرکت قیمت روی 1 لات = $100
-CONTRACT_SIZE = Decimal("100")
+# B3: از config.yaml (بخش instrument) خوانده می‌شود، نه literal
+CONTRACT_SIZE = Decimal(INSTRUMENT_CFG.contract_size)
 
 
 @dataclass(frozen=True)
@@ -85,14 +103,14 @@ class GatesEngine:
         reasons: list[str] = []
 
         # ۰) قفل استراحت پس از استاپ (Loss Cooldown Circuit)
-        cooldown_s = getattr(self._g, "loss_cooldown_minutes", 45) * 60
+        cooldown_s = getattr(self._g, "loss_cooldown_minutes", DEFAULT_LOSS_COOLDOWN_MINUTES) * 60
         now = now_ts or time.time()
         if last_loss_ts > 0 and 0 <= (now - last_loss_ts) < cooldown_s:
             rem_m = int(round((cooldown_s - (now - last_loss_ts)) / 60))
             reasons.append(f"loss_cooldown({rem_m}m_left)")
 
         # ۰.الف) سقف باخت‌های متوالی روزانه (Consecutive Losses Circuit Breaker)
-        max_losses = getattr(self._g, "max_consecutive_losses", 3)
+        max_losses = getattr(self._g, "max_consecutive_losses", DEFAULT_MAX_CONSECUTIVE_LOSSES)
         if consecutive_losses >= max_losses:
             reasons.append(f"consecutive_losses({consecutive_losses}/{max_losses})")
 
@@ -101,13 +119,17 @@ class GatesEngine:
         weekday = gm.tm_wday  # 0=Monday, 4=Friday, 5=Saturday, 6=Sunday
         time_decimal = gm.tm_hour + gm.tm_min / 60.0
 
-        if weekday == 4 and time_decimal >= 19.5:
+        friday_cutoff = getattr(self._g, "friday_cutoff_utc", DEFAULT_FRIDAY_CUTOFF_UTC)
+        sunday_reopen = getattr(self._g, "sunday_reopen_utc", DEFAULT_SUNDAY_REOPEN_UTC)
+        if weekday == 4 and time_decimal >= friday_cutoff:
             reasons.append("friday_cutoff")
-        elif weekday == 5 or (weekday == 6 and time_decimal < 22.0):
+        elif weekday == 5 or (weekday == 6 and time_decimal < sunday_reopen):
             reasons.append("weekend_closed")
 
         # ۰.ج) سپر اسپرد رول‌اوور شبانه بانکی (Rollover Spread Shield: 21:00 - 22:30 UTC)
-        if weekday in (0, 1, 2, 3) and (21.0 <= time_decimal < 22.5):
+        rollover_start = getattr(self._g, "rollover_start_utc", DEFAULT_ROLLOVER_START_UTC)
+        rollover_end = getattr(self._g, "rollover_end_utc", DEFAULT_ROLLOVER_END_UTC)
+        if weekday in (0, 1, 2, 3) and (rollover_start <= time_decimal < rollover_end):
             reasons.append("nightly_rollover")
 
         # ۱) پوزیشن‌های باز — حقیقت زنده bridge (قرارداد b221: fail-closed)
@@ -117,7 +139,7 @@ class GatesEngine:
             # b250: همزمانی بدون ریسک (Risk-Free Concurrency)
             # پوزیشن‌هایی که استاپ آن‌ها در نقطه ورود یا بهتر قرار دارد ریسک حساب را صفر کرده‌اند
             risky_positions = [p for p in positions if not getattr(p, "is_risk_free", False)]
-            max_concurrent = getattr(self._g, "max_concurrent_positions", 2)
+            max_concurrent = getattr(self._g, "max_concurrent_positions", DEFAULT_MAX_CONCURRENT_POSITIONS)
             if len(risky_positions) >= self._g.max_open_positions:
                 reasons.append(f"position_limit({len(risky_positions)}/{self._g.max_open_positions})")
             elif len(positions) >= max_concurrent:
@@ -135,7 +157,8 @@ class GatesEngine:
 
         # ۴) حداقل RR (سخت‌ترین: config یا یادگیری)
         # برای سیگنال‌های کانال و واچ‌لیست، کف مصوب config.yaml مبناست تا سیگنال‌های 1:1 معتبر نسوزند
-        if plan.source in ("signal", "watchlist_pullback"):
+        # B4: این تنها تعریف قاعده است (core.params.is_floor_exempt_source)
+        if is_floor_exempt_source(plan.source):
             eff_min_rr = self._g.min_rr
         else:
             eff_min_rr = max(self._g.min_rr, learning_min_rr or 0.0)
@@ -143,7 +166,7 @@ class GatesEngine:
             reasons.append(f"rr({plan.rr:.2f}<{eff_min_rr:.2f})")
 
         # ۵) حداقل گرید (سخت‌ترین)
-        if plan.source in ("signal", "watchlist_pullback"):
+        if is_floor_exempt_source(plan.source):
             eff_min_grade = self._tougher_grade(self._g.min_grade, "")
         else:
             eff_min_grade = self._tougher_grade(self._g.min_grade, learning_min_grade)
@@ -159,11 +182,11 @@ class GatesEngine:
                 mult = getattr(self._g, "min_atr_stop_mult_analysis",
                                self._g.min_atr_stop_mult)
             elif plan.source.startswith("smc") or plan.source.startswith("rtm") or plan.source.startswith("ict") or plan.source in ("smc_ob", "smc_judas", "smc_fvg", "rtm_qml", "rtm_ftr"):
-                mult = getattr(self._g, "min_atr_stop_mult_smc", 1.2)
+                mult = getattr(self._g, "min_atr_stop_mult_smc", DEFAULT_MIN_ATR_STOP_MULT_SMC)
             elif plan.source == "watchlist_pullback":
-                mult = getattr(self._g, "min_atr_stop_mult_watchlist", 0.8)
+                mult = getattr(self._g, "min_atr_stop_mult_watchlist", DEFAULT_MIN_ATR_STOP_MULT_WATCHLIST)
             elif plan.source in ("signal",) or plan.source.startswith("sig_"):
-                sig_mult = getattr(self._g, "min_atr_stop_mult_signal", 0.0)
+                sig_mult = getattr(self._g, "min_atr_stop_mult_signal", DEFAULT_MIN_ATR_STOP_MULT_SIGNAL)
                 mult = sig_mult if sig_mult > 0 else self._g.min_atr_stop_mult
             min_dist = round(atr * mult, 2)
             if sl_dist < min_dist:
@@ -192,7 +215,10 @@ class GatesEngine:
             src_total = ch_stats.get("total", 0)
             src_wr = ch_stats.get("win_rate", 50.0)
             src_pnl = ch_stats.get("net_pnl", 0.0)
-            if src_total >= 10 and (src_wr < 40.0 or src_pnl < -250.0):
+            prune_min_trades = getattr(self._g, "channel_prune_min_trades", DEFAULT_CHANNEL_PRUNE_MIN_TRADES)
+            prune_min_wr = getattr(self._g, "channel_prune_min_win_rate", DEFAULT_CHANNEL_PRUNE_MIN_WIN_RATE)
+            prune_max_pnl = getattr(self._g, "channel_prune_max_pnl", DEFAULT_CHANNEL_PRUNE_MAX_PNL)
+            if src_total >= prune_min_trades and (src_wr < prune_min_wr or src_pnl < prune_max_pnl):
                 reasons.append(f"channel_pruned({plan.source}:{src_wr:.1f}%_pnl={src_pnl:.1f})")
 
         if reasons:

@@ -24,6 +24,8 @@ if str(ROOT) not in sys.path:
 from env_loader import load_dotenv  # noqa: E402
 load_dotenv(ROOT / '.env')
 
+from core import hostcfg  # noqa: E402  (F3: single source for the bridge address)
+
 DATA = ROOT / 'data'
 DB_PATH = DATA / 'hermes.db'
 TEHRAN = ZoneInfo('Asia/Tehran')
@@ -118,7 +120,7 @@ class _BridgeClient:
 
 
 def _get_bridge():
-    url = os.getenv("HERMES_BRIDGE_URL", "http://192.169.22.102:5050")
+    url = hostcfg.bridge_url()
     token = os.getenv("HERMES_BRIDGE_TOKEN", "")
     client = _BridgeClient(url, token)
     acct = client.get_account()
@@ -151,22 +153,35 @@ def _get_stats() -> dict:
         now_utc = datetime.now(timezone.utc)
         today_start_ts = datetime(now_utc.year, now_utc.month, now_utc.day, tzinfo=timezone.utc).timestamp()
 
+        # A4: فقط ردیف‌های معتبر ژورنال (source='history' و ردیف‌های بدون دیل
+        # بروکری با is_valid=0 علامت خورده‌اند و نباید در هیچ تجمیعی بیایند).
+        valid = ""
+        try:
+            cols = {r[1] for r in con.execute("PRAGMA table_info(trades)").fetchall()}
+            valid = " AND is_valid = 1" if "is_valid" in cols else ""
+        except Exception:
+            valid = ""
+
         # امروز
-        cur = con.execute("SELECT profit, volume, side, close_time FROM trades WHERE close_time >= ?", (today_start_ts,))
+        cur = con.execute(
+            f"SELECT pnl AS profit, volume, side, closed_at AS close_time FROM trades "
+            f"WHERE closed_at >= ?{valid}", (today_start_ts,))
         today_rows = cur.fetchall()
         t_pnl = sum(float(r['profit'] or 0) for r in today_rows)
         t_n = len(today_rows)
         t_wins = sum(1 for r in today_rows if float(r['profit'] or 0) > 0)
 
         # کل
-        cur_all = con.execute("SELECT profit FROM trades")
+        cur_all = con.execute(f"SELECT pnl AS profit FROM trades WHERE 1=1{valid}")
         all_rows = cur_all.fetchall()
         a_pnl = sum(float(r['profit'] or 0) for r in all_rows)
         a_n = len(all_rows)
         a_wins = sum(1 for r in all_rows if float(r['profit'] or 0) > 0)
 
         # ۱۰ معامله اخیر
-        cur_rec = con.execute("SELECT side, volume, profit, close_time FROM trades ORDER BY close_time DESC LIMIT 10")
+        cur_rec = con.execute(
+            f"SELECT side, volume, pnl AS profit, closed_at AS close_time FROM trades "
+            f"WHERE 1=1{valid} ORDER BY closed_at DESC LIMIT 10")
         recent = []
         for r in cur_rec.fetchall():
             dt = datetime.fromtimestamp(r['close_time'], tz=TEHRAN).strftime('%m-%d %H:%M')
@@ -670,7 +685,7 @@ def panel_sys() -> tuple[str, list]:
         f"• <b>فضای دیسک آزاد:</b> <code>{disk_free}</code>",
         "",
         "🪟 <b>سرور ویندوز (بازوی اجرایی MT5)</b>",
-        f"• <b>آدرس بریج:</b> <code>192.169.22.102:5050</code>",
+        f"• <b>آدرس بریج:</b> <code>{hostcfg.bridge_url().split('//')[-1]}</code>",
         f"• <b>وضعیت اتصال:</b> {'🟢 آنلاین' if bridge_ok else '🔴 قطعی'}",
         f"• <b>تاخیر پینگ (Latency):</b> <code>{ping_ms:.1f} ms</code>" if ping_ms >= 0 else "• <b>پینگ:</b> 🔴 ناموفق",
         f"• <b>حساب معاملاتی:</b> <code>{acct.get('login', '10382667')}</code>",

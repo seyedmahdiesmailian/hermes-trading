@@ -1,0 +1,14 @@
+[Unit]
+Description=Hermes central heartbeat — writes data/heartbeat.json (F9)
+Documentation=file:///home/ai/hermes-trading/ops/README.md
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/ai/hermes-trading
+ExecStart=/home/ai/hermes-trading/.venv/bin/python /home/ai/hermes-trading/scripts/heartbeat.py
+# کد خروج ۱ = سیگنال بد (آلارم تلگرام بعد از بیش از ۲ بررسی متوالی فرستاده
+# می‌شود). یونیتِ failed خودش ردپای قابل‌مشاهده در `systemctl --user` است.
+TimeoutStartSec=90
+StandardOutput=append:/home/ai/hermes-trading/logs/heartbeat.log
+StandardError=append:/home/ai/hermes-trading/logs/heartbeat.log

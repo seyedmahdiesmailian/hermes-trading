@@ -25,9 +25,55 @@ gates:
   min_grade: B                  # حداقل گرید برنامه
   min_atr_stop_mult: 2.0        # استاپ حداقل ATR×۲ برای تحلیل کلاسیک
   min_atr_stop_mult_signal: 1.2 # استاپ حداقل ATR×۱.۲ برای سیگنال‌های کانال تلگرام
+  min_atr_stop_mult_watchlist: 0.8  # B3: کف استاپ واچ‌لیست پولبک (قبلاً literal در gates.py)
   max_spread_points: 3.0
   loss_cooldown_minutes: 45     # دوره استراحت پس از هر استاپ (دقیقه)
   max_consecutive_losses: 3     # سقف باخت‌های متوالی روزانه → توقف اضطراری (circuit breaker)
+  # B3: گیت‌های زمانی پایان هفته و رول‌اوور (ساعت اعشاری UTC)
+  friday_cutoff_utc: 19.5       # جمعه ۱۹:۳۰ → قطع ورود
+  sunday_reopen_utc: 22.0       # یکشنبه ۲۲:۰۰ → بازگشایی
+  rollover_start_utc: 21.0      # سپر اسپرد رول‌اوور شبانه: ۲۱:۰۰
+  rollover_end_utc: 22.5        # تا ۲۲:۳۰
+  # B3: هرس کانال سیگنال (Channel Scorecard) — قبلاً literal ۱۰/۴۰٪/−۲۵۰$
+  channel_prune_min_trades: 10
+  channel_prune_min_win_rate: 40.0
+  channel_prune_max_pnl: -250.0
+
+# ── موتور تحلیل و ستاپ SMC/ICT (B3: قبلاً literal در core/engine.py) ──
+engine:
+  # فیلترهای تحلیل روند-EMA
+  analysis_trend_strength_floor: 0.15   # کف قدرت روند (b248)
+  anti_chase_atr_mult: 0.85             # عدم تعقیب قیمت امتدادیافته: فاصله از EMA20 ≤ ۰.۸۵×ATR
+  sr_wall_atr_mult: 0.5                 # فاصله دیواره حمایت/مقاومت
+  sl_buffer_atr_mult: 0.15              # بافر استاپ = ۰.۱۵×ATR
+  sl_atr_mult: 1.5                      # فاصله استاپ تحلیلی = ۱.۵×ATR
+  analysis_max_stop_atr_mult: 2.5       # سقف فاصله استاپ تحلیلی
+  analysis_tp_rr_mult: 2.0              # ضریب تارگت تحلیل
+  # فیلترهای ستاپ‌های سازمانی
+  dead_range_strength_max: 0.12         # رنج مرده: قدرت روند < ۰.۱۲
+  high_risk_hours_utc: [12, 15, 18, 20] # ساعات پرریسک (UTC)
+  ob_blocked_hours_utc: [17]            # ساعت کم‌حجم Order Block (UTC)
+  fvg_blocked_hours_utc: [2, 3, 4]      # ساعات کم‌حجم FVG (UTC)
+  fvg_ranging_strength_min: 0.30        # حداقل قدرت روند برای FVG در بازار رنج
+  fvg_ranging_strength_veto: 0.20       # وتوی FVG در رنج با قدرت کمتر از این
+  sl_buffer_atr_mult_wide: 0.25         # بافر استاپ SMC = ۰.۲۵×ATR
+  sl_buffer_min_points: 0.40            # حداقل بافر استاپ (دلار بر اونس)
+  consensus_trend_strength_min: 0.15    # حداقل قدرت روند برای رأی اجماع
+  qml_retest_atr_mult: 0.50             # فاصله تست مجدد QML
+  thrust_body_atr_mult: 0.35            # بدنه کندل نفوذ = ۰.۳۵×ATR
+  thrust_wick_range_frac: 0.20          # سایه کندل نفوذ ≤ ۲۰٪ رنج کندل
+  smc_min_stop_atr_mult: 1.2            # کف فاصله استاپ ستاپ‌های SMC
+  smc_max_stop_atr_mult: 2.2            # سقف فاصله استاپ (OB/FVG/Judas/FTR)
+  rtm_max_stop_atr_mult: 2.5            # سقف فاصله استاپ QML
+  smc_tp_rr_mult: 2.0                   # ضریب تارگت OB/FVG
+  rtm_tp_rr_mult: 2.5                   # ضریب تارگت QML/Judas/FTR
+  # B4: یک کتاب قانون برای Premium/Discount — آستانه‌ها per-family
+  premium_discount:
+    equilibrium: 0.50        # قانون سخت‌گیرانه تحلیل: خرید فقط زیر ۰.۵۰
+    extreme_premium: 0.80    # وتوی زون افراطی SMC (OB/FVG) + جریمه گرید
+    extreme_discount: 0.20
+    signal_premium: 0.75     # وتوی سیگنال — plan_from_signal و evaluate_signal یکی شدند
+    signal_discount: 0.25
 
 # ─ـ مدیریت پوزیشن ─────────────────────────────────────
 position:
@@ -36,6 +82,16 @@ position:
   max_hold_hours: 24            # خروج زمانی
   partial_tp_rr: 1.5            # بستن نیمی از حجم در سود ۱.۵R (سیو سود پله‌ای)
   partial_enabled: true         # فعال‌سازی بستن پله‌ای
+  # B3: ثابت‌هایی که قبلاً در core/exits.py به‌صورت literal بودند
+  breakeven_buffer_points: 0.15 # بافر اسپرد/کمیسیون روی نقطه سر‌به‌سر (دلار بر اونس)
+  trailing_tighten_rr: 3.0      # بالای این R، ترلینگ فشرده می‌شود
+  trailing_atr_mult: 2.0        # فاصله ترلینگ استاندارد = ۲.۰×ATR
+  trailing_atr_mult_tight: 1.5  # فاصله ترلینگ فشرده = ۱.۵×ATR
+  partial_close_pct: 50.0       # درصد حجم بسته‌شده در سیو سود پله‌ای
+
+# ─ـ ابزار ─────────────────────────────────────────────
+instrument:
+  contract_size: "100"          # XAUUSD: 1 لات = ۱۰۰ اونس (B3: قبلاً CONTRACT_SIZE در gates.py)
 
 # ─ـ یادگیری ───────────────────────────────────────────
 learning:

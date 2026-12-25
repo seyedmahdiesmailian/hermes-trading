@@ -1,0 +1,15 @@
+[Unit]
+Description=Hermes heartbeat push — Linux liveness to the Windows outer alarm (C2)
+Documentation=file:///home/ai/hermes-trading/ops/README.md
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/ai/hermes-trading
+ExecStart=/home/ai/hermes-trading/.venv/bin/python /home/ai/hermes-trading/scripts/heartbeat_push.py
+TimeoutStartSec=90
+StandardOutput=append:/home/ai/hermes-trading/logs/heartbeat_push.log
+StandardError=append:/home/ai/hermes-trading/logs/heartbeat_push.log
+
+[Install]
+WantedBy=default.target

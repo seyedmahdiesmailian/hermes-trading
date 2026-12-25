@@ -43,6 +43,18 @@ from core.exits import ExitManager
 from core.gates import GatesEngine
 from core.learning import AdaptiveLearner
 from core.params import DEFAULT_CONFIG_PATH, load_config
+from entry.journal import (
+    DEAL_WINDOW_DAYS,
+    NOTE_DRY_RUN,
+    broker_to_utc,
+    derive_exit_reason,
+    journal_trade_id,
+    measure_broker_offset,
+    position_facts,
+    r_multiple_from_prices,
+    record_pending_journal as _journal_pending_record,
+    write_journal_row,
+)
 
 log = logging.getLogger("hermes")
 
@@ -107,11 +119,57 @@ class HermesDaemon:
             if ok and cur_pos:
                 closed_vol = round(cur_pos.volume * (percent / 100.0), 2)
                 if closed_vol > 0:
-                    exit_price = cur_pos.current_price
-                    direction = 1.0 if cur_pos.is_buy else -1.0
-                    gross = direction * (exit_price - cur_pos.open_price) * closed_vol * 100.0
-                    comm = -7.0 * closed_vol
-                    pnl = round(gross + comm, 2)
+                    # A1: منبع حقیقت، دیل‌های واقعی بروکر است. پنجره‌ی ۱ روزه
+                    # کافی نبود و مقادیر تخمینی/کهنه در ژورنال می‌نشست.
+                    facts = None
+                    if not self.dry_run:
+                        try:
+                            deals = self.mt5.get_history_deals(
+                                days=DEAL_WINDOW_DAYS, symbol=self.cfg.symbol
+                            )
+                            facts = position_facts(deals, ticket)
+                        except Exception as e:
+                            log.warning("عدم دسترسی به دیل‌های بروکر در partial: %s", e)
+
+                    if facts is None and not self.dry_run:
+                        # A8: بدون دیل واقعی، عدد ساختگی ثبت نمی‌شود.
+                        log.error(
+                            "partial_close: دیل واقعی برای ticket=%s پیدا نشد — ردیف "
+                            "ژورنال نوشته نشد (pnl نامعلوم است)",
+                            ticket,
+                        )
+                        _journal_pending_record(ticket, "partial:no_deal")
+                        try:
+                            self.notify.status(
+                                f"⚠️ بستن پله‌ای {percent}% پوزیشن #{ticket} اجرا شد ولی دیل "
+                                f"واقعی بروکر پیدا نشد؛ در ژورنال ثبت نشد (A8)."
+                            )
+                        except Exception:
+                            pass
+                        return
+
+                    measured_offset = None
+                    if facts is not None:
+                        exit_price = facts.exit_price or cur_pos.current_price
+                        pnl = facts.net_pnl
+                        j_volume = facts.closed_volume or closed_vol
+                        j_entry_price = facts.entry_price or cur_pos.open_price
+                        measured_offset = measure_broker_offset(time.time(), facts.last_exit_ts)
+                        j_opened_at = facts.opened_at_utc(measured_offset) or broker_to_utc(
+                            cur_pos.open_time, measured_offset
+                        )
+                        j_closed_at = facts.closed_at_utc(measured_offset)
+                    else:
+                        # فقط شبیه‌سازی (dry_run) — دفترِ شبیه‌ساز دیل بروکر ندارد.
+                        exit_price = cur_pos.current_price
+                        direction = 1.0 if cur_pos.is_buy else -1.0
+                        gross = direction * (exit_price - cur_pos.open_price) * closed_vol * 100.0
+                        comm = -7.0 * closed_vol
+                        pnl = round(gross + comm, 2)
+                        j_volume = closed_vol
+                        j_entry_price = cur_pos.open_price
+                        j_opened_at = broker_to_utc(cur_pos.open_time)
+                        j_closed_at = time.time()
 
                     plan = self.led.get_plan_by_ticket(ticket)
                     if not plan and cur_pos.comment:
@@ -122,29 +180,35 @@ class HermesDaemon:
                     source = plan.source if plan else ("analysis" if (cur_pos.comment or "").startswith("hms-auto") else ("smc" if ((cur_pos.comment or "").startswith("hms-smc") or (cur_pos.comment or "").startswith("hms-rtm")) else "signal"))
 
                     initial_sl = cur_pos.initial_sl if cur_pos.initial_sl > 0 else (self.exits._initial_sl.get(ticket) or (plan.stop_loss if plan else cur_pos.sl))
-                    risk_denom = abs(cur_pos.open_price - initial_sl) if initial_sl > 0 else 0.0
-                    r_mult = round(((exit_price - cur_pos.open_price) if cur_pos.is_buy else (cur_pos.open_price - exit_price)) / risk_denom, 2) if risk_denom > 0 else 0.0
+                    # A9: ریسک نامعلوم → NULL، نه صفر.
+                    r_mult = r_multiple_from_prices(
+                        entry_price=j_entry_price, exit_price=exit_price,
+                        initial_sl=initial_sl, is_buy=cur_pos.is_buy,
+                    )
 
+                    # A1: ردیف پله‌ای هم روی همان «یک ردیف پوزیشن» می‌نشیند
+                    # (UPSERT) تا بعد از بستن کامل، دو ردیف برای یک پوزیشن نداشته باشیم.
                     trade = Trade(
-                        trade_id=f"trade-{ticket}-part",
+                        trade_id=journal_trade_id(ticket),
                         plan_id=plan.plan_id if plan else (cur_pos.comment or ""),
                         ticket=ticket,
                         symbol=cur_pos.symbol,
                         side=cur_pos.side,
-                        volume=closed_vol,
-                        entry_price=cur_pos.open_price,
+                        volume=j_volume,
+                        entry_price=j_entry_price,
                         exit_price=exit_price,
                         sl=cur_pos.sl,
                         tp=cur_pos.tp,
                         pnl=pnl,
                         exit_reason=ExitReason.PARTIAL_TP,
-                        opened_at=cur_pos.open_time,
-                        closed_at=time.time(),
+                        opened_at=j_opened_at,
+                        closed_at=j_closed_at,
                         grade=grade,
                         source=source,
                         r_multiple=r_mult,
+                        notes=(NOTE_DRY_RUN if facts is None else "partial open"),
                     )
-                    self.led.save_trade(trade)
+                    write_journal_row(self.led._con, trade)
                     log.info("Partial close: ticket=%s percent=%.1f%% executed vol=%.2f pnl=%.2f",
                              ticket, percent, closed_vol, pnl)
                     self.notify.partial_closed(ticket, cur_pos.symbol, percent, closed_vol, pnl)
@@ -172,14 +236,33 @@ class HermesDaemon:
     def _handle_bridge_error(self, e: Exception) -> None:
         self._bridge_error_count += 1
         log.warning("خطای ارتباط با بریج MT5 (#%d): %s", self._bridge_error_count, e)
-        if self._bridge_error_count >= 3:
-            log.error("۳ خطای متوالی در بریج MT5! فعال‌سازی نگهبان خودکار و احیا...")
-            ok, msg = self.watchdog.revive()
-            if ok:
-                self._bridge_error_count = 0
-                self.notify.status(f"🔄 <b>نگهبان هوشمند هرمس:</b> ارتباط با متاتریدر ۵ در سرور ویندوز احیا شد.\n{msg}")
-            else:
-                self.notify.status(f"🚨 <b>هشدار بحرانی:</b> تلاش برای احیای خودکار متاتریدر ۵ ناموفق بود:\n{msg}")
+        if self._bridge_error_count < 3:
+            return
+        # C4/C5: revive() now backs off (10..300s) and ensure_session1() is the
+        # direct check that the terminal really sits in session 1. Without the
+        # throttle guard below, a backing-off watchdog turned this branch into
+        # one "احیا ناموفق" Telegram message per loop iteration.
+        if self.watchdog.last_revive_throttled:
+            log.info("نگهبان در دوره backoff است — تلاش احیا رد شد (سری %d خطا)",
+                     self._bridge_error_count)
+            self._bridge_error_count = 0
+            return
+
+        log.error("۳ خطای متوالی در بریج MT5! بررسی سشن ۱ و احیای نگهبان...")
+        try:
+            session_ok, session_msg = self.watchdog.ensure_session1()
+        except Exception as exc:  # noqa: BLE001 - a broken revive must not kill the loop
+            log.warning("ensure_session1 raised: %s", exc)
+            session_ok, session_msg = False, str(exc)
+        if session_ok:
+            self._bridge_error_count = 0
+            self.notify.status(
+                f"🔄 <b>نگهبان هوشمند هرمس:</b> ارتباط با متاتریدر ۵ در سرور ویندوز احیا شد.\n{session_msg}"
+            )
+        else:
+            self.notify.status(
+                f"🚨 <b>هشدار بحرانی:</b> تلاش برای احیای خودکار متاتریدر ۵ ناموفق بود:\n{session_msg}"
+            )
 
     # ───────────────────────────────────────────────────
     # چرخه حیات
@@ -694,26 +777,49 @@ class HermesDaemon:
             log.warning("close failed: ticket=%s", pos.ticket)
             return
 
-        # در صورت دسترسی در حالت زنده، استخراج اطلاعات دقیق دیل خروج از بروکر
-        deal_exit = None
+        # در صورت دسترسی در حالت زنده، استخراج اطلاعات دقیق دیل‌های خروج از بروکر
+        # A1: پنجره‌ی ۱ روزه باعث می‌شد پوزیشن‌های چندروزه از قلم بیفتند و کد به
+        # «سود انباشته‌ی کل پوزیشن» با حجم کهنه سقوط کند → دوبرابر‌شماری.
+        facts = None
         if not self.dry_run:
             try:
-                deals = self.mt5.get_history_deals(days=1, symbol=self.cfg.symbol)
-                for d in deals:
-                    if d.get("entry") == 1:
-                        pos_id = d.get("position_id") or d.get("ticket") or d.get("order")
-                        if pos_id and int(pos_id) == pos.ticket:
-                            deal_exit = d
-                            break
+                deals = self.mt5.get_history_deals(
+                    days=DEAL_WINDOW_DAYS, symbol=self.cfg.symbol
+                )
+                facts = position_facts(deals, pos.ticket)
             except Exception as e:
                 log.warning("عدم دسترسی به تاریخچه دیل‌های بروکر در close_position: %s", e)
+            if facts is None:
+                # A8: عدد ساختگی نمی‌نویسیم. اگر دیل واقعی نبود، ردیف ثبت نمی‌شود
+                # و برای بازبینی در ops لاگ می‌ماند (بدون بستن مسیر معاملاتی).
+                log.error(
+                    "close_position: دیل واقعی برای ticket=%s پیدا نشد — ردیف ژورنال "
+                    "نوشته نشد (pnl نامعلوم است، صفر/ساختگی ثبت نمی‌شود)",
+                    pos.ticket,
+                )
+                _journal_pending_record(pos.ticket, "close_position:no_deal")
 
-        if deal_exit:
-            exit_price = float(deal_exit.get("price") or exit_price)
-            profit = float(deal_exit.get("profit", 0.0))
-            swap = float(deal_exit.get("swap", 0.0))
-            comm = float(deal_exit.get("commission", 0.0))
-            pnl = round(profit + swap + comm, 2)
+        measured_offset = None
+        if facts is not None:
+            # A1: pnl = جمع خالص همه‌ی دیل‌های خروج این پوزیشن (پله‌ای + نهایی)
+            measured_offset = measure_broker_offset(time.time(), facts.last_exit_ts)
+            if facts.exit_price > 0:
+                exit_price = facts.exit_price
+            pnl = facts.net_pnl
+            j_volume = facts.closed_volume or pos.volume
+            j_entry_price = facts.entry_price or pos.open_price
+            j_opened_at = facts.opened_at_utc(measured_offset) or broker_to_utc(
+                pos.open_time, measured_offset
+            )
+            j_closed_at = facts.closed_at_utc(measured_offset)
+            if facts.had_partial:
+                reason = derive_exit_reason(
+                    comment=facts.last_exit_comment, exit_price=exit_price,
+                    open_price=j_entry_price, is_buy=pos.is_buy,
+                    sl=pos.sl, tp=pos.tp, net_pnl=pnl,
+                )
+                if reason == ExitReason.MANUAL and facts.exit_deal_count > 1:
+                    reason = ExitReason.PARTIAL_TP
         elif exit_price > 0:
             if pos.is_buy:
                 gross = (exit_price - pos.open_price) * pos.volume * 100.0
@@ -722,8 +828,15 @@ class HermesDaemon:
             # کسر کمیسیون استاندارد و سواپ جهت احتساب سود خالص
             comm = pos.commission if pos.commission != 0.0 else -7.0 * pos.volume
             pnl = round(gross + comm + pos.swap, 2)
+            j_volume, j_entry_price = pos.volume, pos.open_price
+            j_opened_at = broker_to_utc(pos.open_time, measured_offset)
+            j_closed_at = time.time()
         else:
+            # فقط مسیر شبیه‌سازی (dry_run) — دفترِ شبیه‌ساز دیل بروکر ندارد.
             pnl = pos.net_profit
+            j_volume, j_entry_price = pos.volume, pos.open_price
+            j_opened_at = broker_to_utc(pos.open_time, measured_offset)
+            j_closed_at = time.time()
 
         plan = self.led.get_plan_by_ticket(pos.ticket)
         if not plan and pos.comment:
@@ -742,7 +855,8 @@ class HermesDaemon:
         if risk_denom > 0:
             r_mult = round((exit_price - pos.open_price) / risk_denom if pos.is_buy else (pos.open_price - exit_price) / risk_denom, 2)
         else:
-            r_mult = 0.0
+            # A9: ریسک اندازه‌گیری‌نشده = NULL، نه صفر (صفر یعنی «سربه‌سر»).
+            r_mult = None
 
         # هماهنگی خروج: در صورت ترلینگ استاپ یا بریک‌اون، دلیل خروج اصلاح شود
         if reason == ExitReason.STOP_LOSS:
@@ -752,48 +866,53 @@ class HermesDaemon:
                 reason = ExitReason.TRAILING_STOP
 
         trade = Trade(
-            trade_id=f"trade-{pos.ticket}",
+            trade_id=journal_trade_id(pos.ticket),
             plan_id=plan.plan_id if plan else (pos.comment or ""),
             ticket=pos.ticket,
             symbol=pos.symbol,
             side=pos.side,
-            volume=pos.volume,
-            entry_price=pos.open_price,
+            volume=j_volume,
+            entry_price=j_entry_price,
             exit_price=exit_price,
             sl=pos.sl,
             tp=pos.tp,
             pnl=pnl,
             exit_reason=reason,
-            opened_at=pos.open_time,
-            closed_at=time.time(),
+            opened_at=j_opened_at,
+            closed_at=j_closed_at,
             grade=grade,
             source=source,
             r_multiple=r_mult,
+            notes=(NOTE_DRY_RUN if facts is None else ""),
         )
-        self.led.save_trade(trade)
+        # A1: یک پوزیشن = یک ردیف (UPSERT + حذف ردیف‌های «-part» تکراری)
+        write_journal_row(self.led._con, trade)
         if pnl < 0 or reason == ExitReason.STOP_LOSS:
             self._last_loss_time = max(self._last_loss_time, trade.closed_at)
             log.info("کول‌داون ضرر فعال شد: آخرین استاپ در ts=%.0f ثبت شد", self._last_loss_time)
         self.notify.trade_closed(pos.side.value, pos.symbol, pnl, reason.value)
         self.exits.cleanup_ticket(pos.ticket)
         self._tracked_positions.pop(pos.ticket, None)
-        log.info("پوزیشن بسته شد: ticket=%s pnl=%.2f r_mult=%.2f reason=%s", pos.ticket, pnl, r_mult, reason.value)
+        log.info(
+            "پوزیشن بسته شد: ticket=%s pnl=%.2f r_mult=%s reason=%s",
+            pos.ticket, pnl,
+            ("%.2f" % r_mult) if r_mult is not None else "NULL",  # A9: نامعلوم ≠ صفر
+            reason.value,
+        )
 
     def _reconcile_broker_closed_positions(self, closed_tickets: list[int]) -> None:
         """تطبیق و ثبت معاملات بسته‌شده توسط بروکر (SL/TP) در ژورنال، اعلان و پاکسازی حافظه."""
         deals = []
         if not self.dry_run:
             try:
-                deals = self.mt5.get_history_deals(days=1, symbol=self.cfg.symbol)
+                # A1: پنجره‌ی ۱ روزه → پنجره‌ی چندروزه. پوزیشن‌های بسته‌شده پس از
+                # تعطیلی بازار/آخر هفته در پنجره‌ی ۱ روزه نبودند و کد به مقدار
+                # ساختگی «سود انباشته‌ی پوزیشن با حجم کهنه» سقوط می‌کرد.
+                deals = self.mt5.get_history_deals(
+                    days=DEAL_WINDOW_DAYS, symbol=self.cfg.symbol
+                )
             except Exception as e:
                 log.warning("عدم دسترسی به تاریخچه دیل‌های بروکر جهت تطبیق خروج: %s", e)
-
-        deal_by_pos: dict[int, dict] = {}
-        for d in deals:
-            if d.get("entry") == 1:
-                pos_id = d.get("position_id") or d.get("ticket") or d.get("order")
-                if pos_id:
-                    deal_by_pos[int(pos_id)] = d
 
         for ticket in closed_tickets:
             old_pos = self._tracked_positions.get(ticket)
@@ -812,29 +931,44 @@ class HermesDaemon:
             except Exception:
                 pass
 
-            d = deal_by_pos.get(ticket)
-            if d:
-                exit_price = float(d.get("price") or old_pos.current_price)
-                profit = float(d.get("profit", 0.0))
-                swap = float(d.get("swap", 0.0))
-                comm = float(d.get("commission", 0.0))
-                pnl = round(profit + swap + comm, 2)
-                comment = str(d.get("comment", "")).lower()
-                if "[tp]" in comment or (old_pos.tp > 0 and ((old_pos.is_buy and exit_price >= old_pos.tp - 0.25) or (not old_pos.is_buy and exit_price <= old_pos.tp + 0.25))):
-                    reason = ExitReason.TAKE_PROFIT
-                elif "[sl]" in comment or (old_pos.sl > 0 and ((old_pos.is_buy and exit_price <= old_pos.sl + 0.25) or (not old_pos.is_buy and exit_price >= old_pos.sl - 0.25))):
-                    if abs(exit_price - old_pos.open_price) <= 0.25 or pnl == 0.0:
-                        reason = ExitReason.BREAKEVEN
-                    elif pnl > 0.0:
-                        reason = ExitReason.TRAILING_STOP
-                    else:
-                        reason = ExitReason.STOP_LOSS
-                else:
-                    reason = ExitReason.MANUAL
-            else:
+            # A1: حقیقت از «همه‌ی» دیل‌های خروج این position_id (پله‌ای + نهایی)
+            facts = position_facts(deals, ticket) if deals else None
+
+            if facts is not None:
+                measured_offset = measure_broker_offset(time.time(), facts.last_exit_ts)
+                exit_price = facts.exit_price or old_pos.current_price
+                pnl = facts.net_pnl
+                j_volume = facts.closed_volume or old_pos.volume
+                j_entry_price = facts.entry_price or old_pos.open_price
+                j_opened_at = facts.opened_at_utc(measured_offset) or broker_to_utc(
+                    old_pos.open_time, measured_offset
+                )
+                j_closed_at = facts.closed_at_utc(measured_offset)
+                # A2: علت واقعی از کامنت دیل + فاصله‌ی قیمت تا SL/TP
+                reason = derive_exit_reason(
+                    comment=facts.last_exit_comment, exit_price=exit_price,
+                    open_price=j_entry_price, is_buy=old_pos.is_buy,
+                    sl=old_pos.sl, tp=old_pos.tp, net_pnl=pnl,
+                )
+            elif self.dry_run:
+                # فقط شبیه‌سازی: دفترِ شبیه‌ساز دیل بروکر ندارد.
                 exit_price = old_pos.current_price
                 pnl = old_pos.net_profit
                 reason = ExitReason.MANUAL
+                j_volume, j_entry_price = old_pos.volume, old_pos.open_price
+                j_opened_at = broker_to_utc(old_pos.open_time)
+                j_closed_at = time.time()
+            else:
+                # A8: دیل واقعی نیست → عدد ساختگی (net_profit با حجم کهنه) ثبت
+                # نمی‌شود؛ شکاف در ops لاگ می‌ماند و پوزیشن از حافظه پاک می‌شود.
+                log.error(
+                    "تطبیق بروکر: دیل واقعی برای ticket=%s پیدا نشد — ردیف ژورنال "
+                    "نوشته نشد (pnl نامعلوم است، مقدار ساختگی ثبت نمی‌شود)",
+                    ticket,
+                )
+                _journal_pending_record(ticket, "reconcile:no_deal")
+                self.exits.cleanup_ticket(ticket)
+                continue
 
             plan = self.led.get_plan_by_ticket(ticket)
             if not plan and old_pos.comment:
@@ -850,36 +984,39 @@ class HermesDaemon:
                 if (old_pos.is_buy and old_pos.sl < old_pos.open_price) or (not old_pos.is_buy and old_pos.sl > old_pos.open_price):
                     candidate_sl = old_pos.sl
             init_sl = old_pos.initial_sl if old_pos.initial_sl > 0 else candidate_sl
-            if init_sl > 0:
-                if old_pos.is_buy:
-                    risk = old_pos.open_price - init_sl
-                    r_mult = round((exit_price - old_pos.open_price) / risk, 3) if risk > 0 else old_pos.r_multiple
-                else:
-                    risk = init_sl - old_pos.open_price
-                    r_mult = round((old_pos.open_price - exit_price) / risk, 3) if risk > 0 else old_pos.r_multiple
-            else:
+            r_mult = r_multiple_from_prices(
+                entry_price=j_entry_price, exit_price=exit_price,
+                initial_sl=init_sl, is_buy=old_pos.is_buy,
+            )
+            if r_mult is None and init_sl > 0:
+                # استاپ اولیه داریم ولی هندسه R نمی‌دهد → همان رفتار قبلی
                 r_mult = old_pos.r_multiple
+            elif r_mult is None:
+                # A9: ریسک اندازه‌گیری‌نشده ⇒ NULL (صفر یعنی «سربه‌سر»، دروغ است).
+                r_mult = None
 
             trade = Trade(
-                trade_id=f"trade-{ticket}",
+                trade_id=journal_trade_id(ticket),
                 plan_id=plan.plan_id if plan else (old_pos.comment or ""),
                 ticket=ticket,
                 symbol=old_pos.symbol,
                 side=old_pos.side,
-                volume=old_pos.volume,
-                entry_price=old_pos.open_price,
+                volume=j_volume,
+                entry_price=j_entry_price,
                 exit_price=exit_price,
                 sl=old_pos.sl,
                 tp=old_pos.tp,
                 pnl=pnl,
                 exit_reason=reason,
-                opened_at=old_pos.open_time,
-                closed_at=time.time(),
+                opened_at=j_opened_at,
+                closed_at=j_closed_at,
                 grade=grade,
                 source=source,
                 r_multiple=r_mult,
+                notes=(NOTE_DRY_RUN if facts is None else ""),
             )
-            self.led.save_trade(trade)
+            # A1/A2/A3: یک ردیف برای هر پوزیشن، با pnl واقعی و زمان UTC
+            write_journal_row(self.led._con, trade)
             if pnl < 0 or reason == ExitReason.STOP_LOSS:
                 self._last_loss_time = max(self._last_loss_time, trade.closed_at)
                 log.info("کول‌داون ضرر فعال شد (تطبیق بروکر): آخرین استاپ در ts=%.0f ثبت شد", self._last_loss_time)

@@ -17,9 +17,28 @@ import urllib.request
 from pathlib import Path
 from typing import Optional
 
+from core import hostcfg  # F3: single source for the bridge host
+
 log = logging.getLogger(__name__)
 
 ROOT = Path(__file__).resolve().parent.parent
+
+# C4 (بدهی ۲۵ دسامبر): گارد ۳۰۰ ثانیه‌ای قبلی فقط درون‌پروسه بود و با هر
+# ری‌استارت صفر می‌شد؛ در خرابی طولانی بریج، دیمن هر چند دقیقه یک revive
+# بی‌اثر می‌زد که هر بار تا ۳۵ ثانیه حلقه‌ی ترید را بلاک می‌کرد. الان:
+# backoff نمایی ۱۰s→۳۰۰s که در فایل وضعیت ذخیره می‌شود (ری‌استارت آن را صفر
+# نمی‌کند) و بعد از ۱۵ شکست متوالی revive کاملاً متوقف و یک آلارم بحرانی
+# فرستاده می‌شود تا زمانی که بریج واقعاً سالم برگردد.
+BACKOFF_MIN_S = 10
+BACKOFF_MAX_S = 300
+MAX_CONSECUTIVE_REVIVE_FAILURES = 15
+
+# C5: MT5 باید در session 1 دسکتاپ اجرا شود؛ فریز در session 0 («Authorization
+# failed» / نبود تیک) قبلاً فقط با ۳ خطای متوالی بریج دیده می‌شد.
+MT5_SESSION_ID = 1
+
+# وضعیت backoff روی دیسک — ری‌استارت دیمن backoff را صفر نمی‌کند.
+WATCHDOG_STATE_FILE = ROOT / "data" / "watchdog_state.json"
 
 
 class RemoteMT5Watchdog:
@@ -27,19 +46,121 @@ class RemoteMT5Watchdog:
 
     def __init__(
         self,
-        bridge_url: str = "http://192.169.22.102:5050",
+        bridge_url: str = "",
         bridge_token: str = "",
-        win_host: str = "192.169.22.102",
+        win_host: str = "",
         win_user: str = "Administrator",
         win_pass: str = "",
+        state_file: Optional[Path] = None,
+        alert_fn=None,
     ):
-        self._bridge_url = bridge_url.rstrip("/")
+        self._bridge_url = (bridge_url or hostcfg.bridge_url()).rstrip("/")
         self._bridge_token = bridge_token
-        self._win_host = win_host
+        self._win_host = win_host or hostcfg.win_host()
         self._win_user = win_user
         self._win_pass = win_pass
         self._last_revival_ts = 0.0
         self._consecutive_failures = 0
+        self._consecutive_revive_failures = 0
+        self._revive_suspended = False
+        self._state_file = Path(state_file) if state_file else None
+        self._alert_fn = alert_fn
+        # C4: هر مصرف‌کننده (entry/hermes.py) باید بفهمد که revive «رد شد به‌خاطر
+        # backoff/توقف» و نه «تلاش کرد و نشد» — این دو پیام یکی نیستند.
+        self.last_revive_throttled = False
+        self._load_state()
+
+    # ─────────────────────────────────────────────
+    # C4: وضعیت پایدار (disk) برای backoff
+    # ─────────────────────────────────────────────
+
+    def _load_state(self) -> None:
+        if not self._state_file:
+            return
+        try:
+            data = json.loads(self._state_file.read_text(encoding="utf-8"))
+        except Exception:  # noqa: BLE001 — نبود/خرابی فایل وضعیت = شروع تمیز
+            return
+        try:
+            self._consecutive_revive_failures = int(data.get("consecutive_revive_failures", 0))
+            self._last_revival_ts = float(data.get("last_revival_ts", 0.0) or 0.0)
+            self._revive_suspended = bool(data.get("revive_suspended", False))
+        except (TypeError, ValueError):
+            self._consecutive_revive_failures = 0
+            self._last_revival_ts = 0.0
+            self._revive_suspended = False
+
+    def _persist_state(self) -> None:
+        if not self._state_file:
+            return
+        payload = {
+            "consecutive_revive_failures": self._consecutive_revive_failures,
+            "last_revival_ts": self._last_revival_ts,
+            "revive_suspended": self._revive_suspended,
+            "updated_at": time.time(),
+        }
+        try:
+            self._state_file.parent.mkdir(parents=True, exist_ok=True)
+            self._state_file.write_text(json.dumps(payload), encoding="utf-8")
+        except Exception:  # noqa: BLE001 — نبود state نباید ترید را بخواباند
+            log.warning("watchdog: نوشتن فایل وضعیت ناموفق بود (%s)", self._state_file)
+
+    # ─────────────────────────────────────────────
+    # C4: backoff و توقف
+    # ─────────────────────────────────────────────
+
+    def backoff_delay_s(self) -> int:
+        """فاصله‌ی لازم بین دو revive بر اساس شکست‌های متوالی (۱۰s → ۳۰۰s)."""
+        delay = BACKOFF_MIN_S * (2 ** min(self._consecutive_revive_failures, 10))
+        return int(min(BACKOFF_MAX_S, delay))
+
+    @property
+    def revive_suspended(self) -> bool:
+        return self._revive_suspended
+
+    @property
+    def consecutive_revive_failures(self) -> int:
+        return self._consecutive_revive_failures
+
+    def next_revive_wait_s(self) -> int:
+        """ثانیه‌ی باقی‌مانده تا اجازه‌ی تلاش بعدی (۰ = همین حالا مجاز)."""
+        if self._revive_suspended:
+            return -1
+        remaining = self.backoff_delay_s() - (time.time() - self._last_revival_ts)
+        return max(0, int(remaining))
+
+    def _alert(self, text: str) -> None:
+        if not self._alert_fn:
+            return
+        try:
+            self._alert_fn(text)
+        except Exception:  # noqa: BLE001 — آلارم خراب نباید watchdog را بکشد
+            log.warning("watchdog: ارسال آلارم ناموفق بود")
+
+    def _register_revive_failure(self) -> None:
+        self._consecutive_revive_failures += 1
+        if self._consecutive_revive_failures >= MAX_CONSECUTIVE_REVIVE_FAILURES \
+                and not self._revive_suspended:
+            self._revive_suspended = True
+            log.critical(
+                "RemoteMT5Watchdog: %d شکست متوالی احیا — revive متوقف شد تا بازگشت بریج",
+                self._consecutive_revive_failures,
+            )
+            self._alert(
+                f"🚨 <b>بحرانی:</b> احیای خودکار MT5 بعد از "
+                f"{self._consecutive_revive_failures} تلاش متوالی ناموفق <b>متوقف شد</b>.\n"
+                f"تا زمانی که بریج /health سالم برنگردد تلاش تازه‌ای انجام نمی‌شود — "
+                f"ترمینال MT5 روی ویندوز و session 1 را دستی بررسی کنید."
+            )
+        self._persist_state()
+
+    def _register_recovery(self) -> None:
+        """بریج سالم شد → backoff و توقف صفر می‌شوند."""
+        changed = bool(self._consecutive_revive_failures) or self._revive_suspended
+        self._consecutive_revive_failures = 0
+        self._revive_suspended = False
+        if changed:
+            self._persist_state()
 
     def check_health(self) -> dict:
         """بررسی سریع سلامت اتصال بریج و اکانت بروکر."""
@@ -53,6 +174,8 @@ class RemoteMT5Watchdog:
                 latency = round((time.time() - t0) * 1000, 1)
                 if data.get("balance") is not None or data.get("ok"):
                     self._consecutive_failures = 0
+                    # C4: بریج سالم شد → backoff و توقف احیا صفر می‌شوند.
+                    self._register_recovery()
                     return {
                         "ok": True,
                         "status": "HEALTHY",
@@ -96,7 +219,18 @@ class RemoteMT5Watchdog:
             r = s.run_ps(ps_cmd)
             out_str = r.std_out.decode("utf-8", "replace").strip()
             if not out_str:
-                return {"ok": True, "processes": [], "terminal_running": False, "python_running": False}
+                return {
+                    "ok": True,
+                    "processes": [],
+                    "terminal_running": False,
+                    "python_running": False,
+                    # C5: نبود پروسه یعنی session شرط را برآورده نمی‌کند.
+                    "terminal_session": None,
+                    "terminal_session_ok": False,
+                    "python_session": None,
+                    "python_session_ok": False,
+                    "session_ok": False,
+                }
 
             parsed = json.loads(out_str)
             procs = parsed if isinstance(parsed, list) else [parsed]
@@ -104,26 +238,71 @@ class RemoteMT5Watchdog:
             term_procs = [p for p in procs if p.get("ProcessName") == "terminal64"]
             py_procs = [p for p in procs if p.get("ProcessName") == "python"]
 
+            term_session = term_procs[0].get("SessionId") if term_procs else None
+            py_session = py_procs[0].get("SessionId") if py_procs else None
+
             return {
                 "ok": True,
                 "terminal_running": len(term_procs) > 0,
-                "terminal_session": term_procs[0].get("SessionId") if term_procs else None,
+                "terminal_session": term_session,
+                # C5: SessionId را می‌خواندیم ولی هیچ شرطی رویش نبود؛ MT5 فریز در
+                # session 0 (بدون دسکتاپ ⇒ بدون تیک/لاگین) «سالم» به نظر می‌رسید.
+                "terminal_session_ok": term_session == MT5_SESSION_ID,
                 "python_running": len(py_procs) > 0,
-                "python_session": py_procs[0].get("SessionId") if py_procs else None,
+                "python_session": py_session,
+                "python_session_ok": py_session == MT5_SESSION_ID,
+                "session_ok": bool(term_procs) and term_session == MT5_SESSION_ID,
                 "processes": procs,
             }
         except Exception as e:
             return {"ok": False, "error": f"WinRM connection failed: {e}"}
 
+    def ensure_session1(self) -> tuple[bool, str]:
+        """C5: شرط `SessionId == 1` و احیای مستقیم در صورت نقض آن.
+
+        قبلاً watchdog مقدار SessionId را می‌خواند و دور می‌ریخت؛ MT5 فریز در
+        session 0 فقط وقتی دیده می‌شد که بریج ۳ بار متوالی خطا می‌داد. الان خود
+        نبودن/غلط بودن session به‌تنهایی trigger احیای مستقیم است.
+        """
+        diag = self.diagnose_windows()
+        if not diag.get("ok"):
+            return False, f"WinRM در دسترس نیست: {diag.get('error')}"
+        if diag.get("session_ok"):
+            return True, f"terminal64 در session {MT5_SESSION_ID} است"
+        if not diag.get("terminal_running"):
+            reason = "terminal64 اجرا نمی‌شود"
+        else:
+            reason = (
+                f"terminal64 در session {diag.get('terminal_session')} است "
+                f"(باید {MT5_SESSION_ID} باشد)"
+            )
+        log.warning("RemoteMT5Watchdog: %s → احیای مستقیم", reason)
+        ok, msg = self.revive()
+        return ok, f"{reason} → {msg}"
+
     def revive(self, force: bool = False) -> tuple[bool, str]:
         """احیای خودکار متاتریدر ۵ و بریج در Session 1 ویندوز."""
         now = time.time()
-        # گارد ضد طوفان: حداقل ۵ دقیقه فاصله بین تلاش‌های احیا
-        if not force and (now - self._last_revival_ts < 300):
-            wait_s = int(300 - (now - self._last_revival_ts))
+        self.last_revive_throttled = False
+
+        # C4: بعد از ۱۵ شکست متوالی، احیا کاملاً متوقف است تا بریج سالم برگردد.
+        if self._revive_suspended and not force:
+            self.last_revive_throttled = True
+            return False, (
+                f"احیا متوقف شده — {self._consecutive_revive_failures} تلاش متوالی ناموفق؛ "
+                f"تا بازگشت سلامت بریج تلاش تازه‌ای انجام نمی‌شود."
+            )
+
+        # گارد ضد طوفان با backoff نمایی (۱۰s → ۳۰۰s) — مقدار در دیسک ذخیره
+        # می‌شود، پس ری‌استارت دیمن آن را به ۳۰۰ ثانیه‌ی ثابت برنمی‌گرداند.
+        delay_s = self.backoff_delay_s()
+        if not force and (now - self._last_revival_ts < delay_s):
+            wait_s = int(delay_s - (now - self._last_revival_ts))
+            self.last_revive_throttled = True
             return False, f"احیا اخیراً انجام شده — لطفاً {wait_s} ثانیه صبر کنید."
 
         self._last_revival_ts = now
+        self._persist_state()
         log.warning("RemoteMT5Watchdog: آغاز عملیات بازیابی و ری‌استارت سرور ویندوز...")
 
         try:
@@ -160,12 +339,25 @@ class RemoteMT5Watchdog:
                 if h.get("ok"):
                     log.info("RemoteMT5Watchdog: اتصال با موفقیت احیا شد (تلاش %d) — تاخیر: %sms", attempt, h.get("latency_ms"))
                     self._consecutive_failures = 0
+                    self._register_recovery()
                     return True, f"احیا موفق بود (تاخیر {h.get('latency_ms')} ms)"
 
+            self._register_revive_failure()
             return False, "پروسه‌ها اجرا شدند اما پاسخ تایید اتصال پس از ۲۰ ثانیه دریافت نشد."
         except Exception as e:
             log.exception("RemoteMT5Watchdog: عملیات احیا با خطا مواجه شد")
+            self._register_revive_failure()
             return False, f"خطای سیستمی در احیا: {e}"
+
+
+def _ops_alert(text: str) -> None:
+    """C4: کانال آلارم بحرانی watchdog — همان مسیر ops که بک‌آپ استفاده می‌کند.
+
+    ایمپورت تنبل است تا watchdog در تست/بدون تلگرام هم بی‌طرف بماند.
+    """
+    from notifier.telegram import send_ops
+
+    send_ops(text)
 
 
 def load_watchdog_from_env() -> RemoteMT5Watchdog:
@@ -173,9 +365,11 @@ def load_watchdog_from_env() -> RemoteMT5Watchdog:
     env_file = ROOT / ".env"
     token = ""
     win_pass = ""
-    win_host = "192.169.22.102"
+    # F3: no literal here any more — .env values still win, the last-known
+    # host/url live in core/hostcfg.py (and config.yaml bridge.url).
+    win_host = hostcfg.win_host()
     win_user = "Administrator"
-    bridge_url = "http://192.169.22.102:5050"
+    bridge_url = hostcfg.bridge_url()
 
     if env_file.exists():
         for line in env_file.read_text(encoding="utf-8").splitlines():
@@ -201,4 +395,7 @@ def load_watchdog_from_env() -> RemoteMT5Watchdog:
         win_host=win_host,
         win_user=win_user,
         win_pass=win_pass,
+        # C4: وضعیت backoff روی دیسک، تا ری‌استارت دیمن آن را صفر نکند.
+        state_file=WATCHDOG_STATE_FILE,
+        alert_fn=_ops_alert,
     )

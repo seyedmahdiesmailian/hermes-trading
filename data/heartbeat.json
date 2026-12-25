@@ -1,0 +1,1 @@
+{"ts": 1798220701.4179475, "iso": "2026-12-25T17:45:01Z", "bridge_ok": true, "daemon_active": true, "daemon_state": "active", "last_backup_ts": null, "last_backup_ok": null, "backup_age_s": 599, "journal_age_s": 0, "ok": true, "signals": {"bridge": true, "daemon": true, "backup": true, "journal": true}, "consecutive": {"bridge": 0, "daemon": 0, "backup": 0, "journal": 0}}

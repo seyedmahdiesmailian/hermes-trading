@@ -1,0 +1,12 @@
+[Unit]
+Description=Run Hermes system health snapshot hourly (C6)
+Documentation=file:///home/ai/hermes-trading/ops/README.md
+
+[Timer]
+OnCalendar=hourly
+Persistent=true
+AccuracySec=2min
+Unit=hermes-health.service
+
+[Install]
+WantedBy=timers.target

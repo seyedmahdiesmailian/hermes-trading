@@ -1,0 +1,30 @@
+# C7 — چرخش لاگ‌های هرمس (۲۵ دسامبر ۲۰۲۶)
+#
+# چرا: هیچ logrotate‌ای برای logs/*.log وجود نداشت. وقتی این فایل نوشته شد:
+#   dashboard.log    11.9 MB
+#   command_bot.log   8.4 MB
+#   bridge_health.log 2.3 MB
+#   master_cron.log   1.8 MB   (sum ~30 MB و فقط رشد می‌کرد)
+#
+# این کانفیگ در حالت کاربر (بدون root) کار می‌کند چون همه‌ی فایل‌ها متعلق به
+# کاربر ai هستند. مسیر نصب‌شده: ~/.config/logrotate/hermes-trading.conf
+# و زمان‌بند آن: hermes-logrotate.timer (systemd user timer، روزانه ۰۴:۰۰).
+# اگر کاربر بخواهد سیستمی شود: این فایل را با root در
+# /etc/logrotate.d/hermes-trading بگذارید و timer را غیرفعال کنید.
+#
+# copytruncate: دیمن/ربات‌ها فایل را با fd باز نگه می‌دارند و reopen نمی‌کنند،
+# پس جابه‌جایی نام (rename) نوشتن‌های بعدی را در فایل چرخیده گم می‌کند.
+# هزینه‌اش: ممکن است چند خط در لحظه‌ی چرخش از دست برود.
+
+/home/ai/hermes-trading/logs/*.log {
+    daily
+    rotate 14
+    maxsize 20M
+    missingok
+    notifempty
+    compress
+    delaycompress
+    copytruncate
+    dateext
+    dateformat -%Y%m%d
+}

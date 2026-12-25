@@ -25,6 +25,8 @@ import yaml
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+from core import hostcfg  # noqa: E402  (F3: single source for the bridge address)
+
 
 def check_linux_resources() -> dict:
     total, used, free = shutil.disk_usage(ROOT)
@@ -81,7 +83,7 @@ def check_mt5_bridge() -> dict:
                 token = line.split("=", 1)[1].strip()
 
     cfg_file = ROOT / "config.yaml"
-    bridge_url = "http://192.169.22.102:5050"
+    bridge_url = hostcfg.bridge_url()
     if cfg_file.exists():
         try:
             cfg = yaml.safe_load(cfg_file.read_text())

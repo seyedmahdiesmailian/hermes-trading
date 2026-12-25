@@ -27,6 +27,8 @@ import yaml
 BASE_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BASE_DIR))
 
+from core import hostcfg  # noqa: E402  (F3: single source for the bridge address)
+
 # ISP DNS هایجک api.telegram.org می‌کند → پین به IP واقعی با DoH
 try:
     from core.net_dns import install as _install_dns_pin
@@ -46,7 +48,7 @@ if ENV_FILE.exists():
 
 TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
 TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "")
-BRIDGE_URL = os.getenv("HERMES_BRIDGE_URL", "http://192.169.22.102:5050").rstrip("/")
+BRIDGE_URL = hostcfg.bridge_url()
 BRIDGE_TOKEN = os.getenv("HERMES_BRIDGE_TOKEN", "")
 DB_PATH = BASE_DIR / "data" / "hermes.db"
 CONFIG_PATH = BASE_DIR / "config.yaml"
@@ -303,7 +305,7 @@ def cmd_stats() -> str:
                 sum(case when pnl > 0 then 1 else 0 end) as wins,
                 sum(case when pnl <= 0 then 1 else 0 end) as losses,
                 sum(pnl) as total_pnl
-            FROM trades"""
+            FROM trades WHERE is_valid = 1"""
         ).fetchone()
         conn.close()
 

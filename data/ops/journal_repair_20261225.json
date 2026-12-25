@@ -1,0 +1,73 @@
+{
+  "ran_at": "2026-12-25T17:35:22+00:00",
+  "dry_run": false,
+  "db": "/home/ai/hermes-trading/data/hermes.db",
+  "backup": "/home/ai/hermes-trading/data/backups/hermes_pre_journal_repair_20261225_173522.db",
+  "deals_loaded": 663,
+  "deals_source": "/home/ai/hermes-trading/data/ops/broker_deals_20261225.json",
+  "schema": {
+    "added_is_valid": false,
+    "rebuilt_trades": false
+  },
+  "stats": {
+    "updated": 0,
+    "unchanged": 271,
+    "merged_deleted": 0,
+    "invalidated": 0,
+    "newly_invalidated": 0,
+    "opened_at_fixed": 0
+  },
+  "before": {
+    "rows": 271,
+    "rows_valid": 182,
+    "distinct_tickets": 271,
+    "partial_rows": 0,
+    "history_rows": 62,
+    "sum_pnl_all": -1150.92,
+    "sum_pnl_valid": -780.84,
+    "sum_r_all": 5.444,
+    "sum_r_valid": 5.444,
+    "null_r_valid": 0,
+    "opened_after_closed_all": 0,
+    "opened_after_closed_valid": 0,
+    "negative_duration_valid": 0,
+    "reasons": {
+      "STOP_LOSS": 87,
+      "TRAILING_STOP": 49,
+      "BREAKEVEN": 29,
+      "TAKE_PROFIT": 14,
+      "MANUAL": 2,
+      "PARTIAL_TP": 1
+    }
+  },
+  "after": {
+    "rows": 271,
+    "rows_valid": 182,
+    "distinct_tickets": 271,
+    "partial_rows": 0,
+    "history_rows": 62,
+    "sum_pnl_all": -1150.92,
+    "sum_pnl_valid": -780.84,
+    "sum_r_all": 5.444,
+    "sum_r_valid": 5.444,
+    "null_r_valid": 0,
+    "opened_after_closed_all": 0,
+    "opened_after_closed_valid": 0,
+    "negative_duration_valid": 0,
+    "reasons": {
+      "STOP_LOSS": 87,
+      "TRAILING_STOP": 49,
+      "BREAKEVEN": 29,
+      "TAKE_PROFIT": 14,
+      "MANUAL": 2,
+      "PARTIAL_TP": 1
+    }
+  },
+  "orphan_broker_positions": {
+    "count": 100,
+    "count_after_journal_start": 35,
+    "net_after_journal_start": 1105.33,
+    "net_all": 1047.62,
+    "journal_start_ts": 1792174119.0
+  }
+}

@@ -18,6 +18,33 @@ class ConfigError(Exception):
     """خطا در پیکربندی — fail-closed."""
 
 
+# ── پیش‌فرض‌های تاریخی (B3) ────────────────────────────
+# قانون b233b: هیچ ثابت گیتی نباید در کد literals باشد. هر عددی که امروز
+# رفتار سیستم را تعیین می‌کند از config.yaml خوانده می‌شود؛ اگر کلید نبود
+# یا بخش نبود، همین پیش‌فرض تاریخی مقدار امروز را عیناً حفظ می‌کند.
+DEFAULT_CONTRACT_SIZE = "100"                 # XAUUSD: 1 لات = 100 اونس
+DEFAULT_MIN_ATR_STOP_MULT_ANALYSIS = 1.4
+DEFAULT_MIN_ATR_STOP_MULT_SMC = 1.2
+DEFAULT_MIN_ATR_STOP_MULT_SIGNAL = 0.0
+DEFAULT_MIN_ATR_STOP_MULT_WATCHLIST = 0.8
+DEFAULT_MAX_VOLUME_LOTS = 2.0
+DEFAULT_LOSS_COOLDOWN_MINUTES = 45
+DEFAULT_MAX_CONCURRENT_POSITIONS = 2
+DEFAULT_MAX_CONSECUTIVE_LOSSES = 3
+DEFAULT_FRIDAY_CUTOFF_UTC = 19.5              # جمعه ۱۹:۳۰ UTC
+DEFAULT_SUNDAY_REOPEN_UTC = 22.0              # یکشنبه ۲۲:۰۰ UTC
+DEFAULT_ROLLOVER_START_UTC = 21.0             # رول‌اوور شبانه ۲۱:۰۰
+DEFAULT_ROLLOVER_END_UTC = 22.5               # تا ۲۲:۳۰
+DEFAULT_CHANNEL_PRUNE_MIN_TRADES = 10
+DEFAULT_CHANNEL_PRUNE_MIN_WIN_RATE = 40.0
+DEFAULT_CHANNEL_PRUNE_MAX_PNL = -250.0
+DEFAULT_BREAKEVEN_BUFFER_POINTS = 0.15
+DEFAULT_TRAILING_TIGHTEN_RR = 3.0
+DEFAULT_TRAILING_ATR_MULT = 2.0
+DEFAULT_TRAILING_ATR_MULT_TIGHT = 1.5
+DEFAULT_PARTIAL_CLOSE_PCT = 50.0
+
+
 @dataclass(frozen=True)
 class Gates:
     max_open_positions: int
@@ -28,13 +55,22 @@ class Gates:
     min_grade: str
     min_atr_stop_mult: float
     max_spread_points: float
-    min_atr_stop_mult_analysis: float = 1.4   # ستاپ تحلیلی = ۱.۵×ATR → کف ۱.۴
-    min_atr_stop_mult_smc: float = 1.2        # ستاپ سازمانی هوشمند SMC/ICT → کف ۱.۲
-    min_atr_stop_mult_signal: float = 0.0     # سیگنال‌های کانال تلگرام → در صورت عدم تنظیم از min_atr_stop_mult استفاده می‌شود
-    max_volume_lots: float = 2.0              # حداکثر سقف حجم مجاز هر معامله
-    loss_cooldown_minutes: int = 45           # توقف معاملاتی پس از هر استاپ (دقیقه)
-    max_concurrent_positions: int = 2         # سقف کل پوزیشن‌های همزمان (مشروط به ریسک‌فری بودن پوزیشن اول)
-    max_consecutive_losses: int = 3           # سقف باخت‌های متوالی روزانه → توقف اضطراری (circuit breaker)
+    min_atr_stop_mult_analysis: float = DEFAULT_MIN_ATR_STOP_MULT_ANALYSIS  # ستاپ تحلیلی = ۱.۵×ATR → کف ۱.۴
+    min_atr_stop_mult_smc: float = DEFAULT_MIN_ATR_STOP_MULT_SMC        # ستاپ سازمانی هوشمند SMC/ICT → کف ۱.۲
+    min_atr_stop_mult_signal: float = DEFAULT_MIN_ATR_STOP_MULT_SIGNAL  # سیگنال‌های کانال تلگرام → در صورت عدم تنظیم از min_atr_stop_mult استفاده می‌شود
+    max_volume_lots: float = DEFAULT_MAX_VOLUME_LOTS                    # حداکثر سقف حجم مجاز هر معامله
+    loss_cooldown_minutes: int = DEFAULT_LOSS_COOLDOWN_MINUTES          # توقف معاملاتی پس از هر استاپ (دقیقه)
+    max_concurrent_positions: int = DEFAULT_MAX_CONCURRENT_POSITIONS    # سقف کل پوزیشن‌های همزمان (مشروط به ریسک‌فری بودن پوزیشن اول)
+    max_consecutive_losses: int = DEFAULT_MAX_CONSECUTIVE_LOSSES        # سقف باخت‌های متوالی روزانه → توقف اضطراری (circuit breaker)
+    # B3: ثابت‌های literals که قبلاً در gates.py بودند
+    min_atr_stop_mult_watchlist: float = DEFAULT_MIN_ATR_STOP_MULT_WATCHLIST  # کف استاپ واچ‌لیست پولبک
+    friday_cutoff_utc: float = DEFAULT_FRIDAY_CUTOFF_UTC                # ساعت قطع جمعه (اعشاری UTC)
+    sunday_reopen_utc: float = DEFAULT_SUNDAY_REOPEN_UTC                # ساعت بازگشایی یکشنبه (اعشاری UTC)
+    rollover_start_utc: float = DEFAULT_ROLLOVER_START_UTC              # شروع سپر اسپرد رول‌اوور
+    rollover_end_utc: float = DEFAULT_ROLLOVER_END_UTC                  # پایان سپر اسپرد رول‌اوور
+    channel_prune_min_trades: int = DEFAULT_CHANNEL_PRUNE_MIN_TRADES    # حداقل تعداد ترید کانال برای ارزیابی
+    channel_prune_min_win_rate: float = DEFAULT_CHANNEL_PRUNE_MIN_WIN_RATE  # وین‌ریت کمتر از این → هرس کانال
+    channel_prune_max_pnl: float = DEFAULT_CHANNEL_PRUNE_MAX_PNL        # سود خالص کمتر از این → هرس کانال
 
 
 @dataclass(frozen=True)
@@ -52,6 +88,54 @@ class PositionCfg:
     max_hold_hours: int
     partial_tp_rr: float
     partial_enabled: bool
+    # B3: ثابت‌های literals که قبلاً در core/exits.py بودند
+    breakeven_buffer_points: float = DEFAULT_BREAKEVEN_BUFFER_POINTS
+    trailing_tighten_rr: float = DEFAULT_TRAILING_TIGHTEN_RR
+    trailing_atr_mult: float = DEFAULT_TRAILING_ATR_MULT
+    trailing_atr_mult_tight: float = DEFAULT_TRAILING_ATR_MULT_TIGHT
+    partial_close_pct: float = DEFAULT_PARTIAL_CLOSE_PCT
+
+
+@dataclass(frozen=True)
+class EngineCfg:
+    """B3: ثابت‌های موتور تحلیل/ستاپ — قبلاً literals در core/engine.py بودند.
+
+    بخش `engine` در config.yaml. هر کلید گمشده → پیش‌فرض تاریخی (رفتار امروز).
+    قانون B4: قانون Premium/Discount یک کتاب قانون است؛ فقط آستانه‌هایش
+    برای خانواده‌های مختلف ستاپ در همین بخش تنظیم می‌شوند.
+    """
+    # ── فیلترهای تحلیل روند-EMA (plan_from_analysis) ──
+    analysis_trend_strength_floor: float = 0.15
+    anti_chase_atr_mult: float = 0.85
+    sr_wall_atr_mult: float = 0.5
+    sl_buffer_atr_mult: float = 0.15
+    sl_atr_mult: float = 1.5
+    analysis_max_stop_atr_mult: float = 2.5
+    analysis_tp_rr_mult: float = 2.0
+    # ── فیلترهای ستاپ‌های سازمانی SMC/ICT (plan_from_smc) ──
+    dead_range_strength_max: float = 0.12
+    high_risk_hours_utc: tuple[int, ...] = (12, 15, 18, 20)
+    ob_blocked_hours_utc: tuple[int, ...] = (17,)
+    fvg_blocked_hours_utc: tuple[int, ...] = (2, 3, 4)
+    fvg_ranging_strength_min: float = 0.30
+    fvg_ranging_strength_veto: float = 0.20
+    sl_buffer_atr_mult_wide: float = 0.25
+    sl_buffer_min_points: float = 0.40
+    consensus_trend_strength_min: float = 0.15
+    qml_retest_atr_mult: float = 0.50
+    thrust_body_atr_mult: float = 0.35
+    thrust_wick_range_frac: float = 0.20
+    smc_min_stop_atr_mult: float = 1.2
+    smc_max_stop_atr_mult: float = 2.2
+    rtm_max_stop_atr_mult: float = 2.5
+    smc_tp_rr_mult: float = 2.0
+    rtm_tp_rr_mult: float = 2.5
+    # ── قانون واحد Premium/Discount (B4) ──
+    equilibrium_fib: float = 0.50          # قانون سخت‌گیرانه تحلیل: خرید فقط زیر ۰.۵۰
+    extreme_premium_fib: float = 0.80      # وتوی زون افراطی SMC (OB/FVG) + جریمه گرید
+    extreme_discount_fib: float = 0.20
+    signal_premium_fib: float = 0.75       # وتوی سیگنال (plan_from_signal == evaluate_signal)
+    signal_discount_fib: float = 0.25
 
 
 @dataclass(frozen=True)
@@ -131,13 +215,22 @@ def load_config(path: Path = DEFAULT_CONFIG_PATH, bridge_token: str = "") -> Con
             min_grade=_str(g, "min_grade"),
             min_atr_stop_mult=_float(g, "min_atr_stop_mult"),
             max_spread_points=_float(g, "max_spread_points"),
-            min_atr_stop_mult_analysis=_float(g, "min_atr_stop_mult_analysis") if "min_atr_stop_mult_analysis" in g else 1.4,
-            min_atr_stop_mult_smc=_float(g, "min_atr_stop_mult_smc") if "min_atr_stop_mult_smc" in g else 1.2,
-            min_atr_stop_mult_signal=_float(g, "min_atr_stop_mult_signal") if "min_atr_stop_mult_signal" in g else 0.0,
-            max_volume_lots=_float(g, "max_volume_lots") if "max_volume_lots" in g else 2.0,
-            loss_cooldown_minutes=_int(g, "loss_cooldown_minutes") if "loss_cooldown_minutes" in g else 45,
-            max_concurrent_positions=_int(g, "max_concurrent_positions") if "max_concurrent_positions" in g else 2,
-            max_consecutive_losses=_int(g, "max_consecutive_losses") if "max_consecutive_losses" in g else 3,
+            min_atr_stop_mult_analysis=_float(g, "min_atr_stop_mult_analysis") if "min_atr_stop_mult_analysis" in g else DEFAULT_MIN_ATR_STOP_MULT_ANALYSIS,
+            min_atr_stop_mult_smc=_float(g, "min_atr_stop_mult_smc") if "min_atr_stop_mult_smc" in g else DEFAULT_MIN_ATR_STOP_MULT_SMC,
+            min_atr_stop_mult_signal=_num(g, "min_atr_stop_mult_signal", DEFAULT_MIN_ATR_STOP_MULT_SIGNAL),
+            max_volume_lots=_float(g, "max_volume_lots") if "max_volume_lots" in g else DEFAULT_MAX_VOLUME_LOTS,
+            loss_cooldown_minutes=_int(g, "loss_cooldown_minutes") if "loss_cooldown_minutes" in g else DEFAULT_LOSS_COOLDOWN_MINUTES,
+            max_concurrent_positions=_int(g, "max_concurrent_positions") if "max_concurrent_positions" in g else DEFAULT_MAX_CONCURRENT_POSITIONS,
+            max_consecutive_losses=_int(g, "max_consecutive_losses") if "max_consecutive_losses" in g else DEFAULT_MAX_CONSECUTIVE_LOSSES,
+            # B3: ثابت‌هایی که قبلاً در core/gates.py به‌صورت literal بودند
+            min_atr_stop_mult_watchlist=_num(g, "min_atr_stop_mult_watchlist", DEFAULT_MIN_ATR_STOP_MULT_WATCHLIST),
+            friday_cutoff_utc=_num(g, "friday_cutoff_utc", DEFAULT_FRIDAY_CUTOFF_UTC),
+            sunday_reopen_utc=_num(g, "sunday_reopen_utc", DEFAULT_SUNDAY_REOPEN_UTC),
+            rollover_start_utc=_num(g, "rollover_start_utc", DEFAULT_ROLLOVER_START_UTC),
+            rollover_end_utc=_num(g, "rollover_end_utc", DEFAULT_ROLLOVER_END_UTC),
+            channel_prune_min_trades=_num_int(g, "channel_prune_min_trades", DEFAULT_CHANNEL_PRUNE_MIN_TRADES),
+            channel_prune_min_win_rate=_num(g, "channel_prune_min_win_rate", DEFAULT_CHANNEL_PRUNE_MIN_WIN_RATE),
+            channel_prune_max_pnl=_num(g, "channel_prune_max_pnl", DEFAULT_CHANNEL_PRUNE_MAX_PNL),
             )
 
         pos = raw["position"]
@@ -147,6 +240,12 @@ def load_config(path: Path = DEFAULT_CONFIG_PATH, bridge_token: str = "") -> Con
             max_hold_hours=_int(pos, "max_hold_hours"),
             partial_tp_rr=_float(pos, "partial_tp_rr"),
             partial_enabled=bool(pos.get("partial_enabled", False)),
+            # B3: ثابت‌هایی که قبلاً در core/exits.py به‌صورت literal بودند
+            breakeven_buffer_points=_num(pos, "breakeven_buffer_points", DEFAULT_BREAKEVEN_BUFFER_POINTS),
+            trailing_tighten_rr=_num(pos, "trailing_tighten_rr", DEFAULT_TRAILING_TIGHTEN_RR),
+            trailing_atr_mult=_num(pos, "trailing_atr_mult", DEFAULT_TRAILING_ATR_MULT),
+            trailing_atr_mult_tight=_num(pos, "trailing_atr_mult_tight", DEFAULT_TRAILING_ATR_MULT_TIGHT),
+            partial_close_pct=_num(pos, "partial_close_pct", DEFAULT_PARTIAL_CLOSE_PCT),
         )
 
         an = raw["analysis"]
@@ -199,6 +298,154 @@ def load_config(path: Path = DEFAULT_CONFIG_PATH, bridge_token: str = "") -> Con
 
 
 # ── helper های اعتبارسنجی ─────────────────────────────
+
+def _num(d: dict, key: str, default: float) -> float:
+    """عدد اختیاری (می‌تواند صفر یا منفی باشد) — نبودِ کلید → پیش‌فرض تاریخی.
+
+    کلیدِ موجود ولی نامعتبر → ConfigError (fail-closed).
+    """
+    if key not in d or d[key] is None:
+        return default
+    v = d[key]
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        raise ConfigError(f"{key} باید عدد باشد، نه {v!r}")
+    return float(v)
+
+
+def _num_int(d: dict, key: str, default: int) -> int:
+    """عدد صحیح اختیاری — نبودِ کلید → پیش‌فرض تاریخی."""
+    if key not in d or d[key] is None:
+        return default
+    v = d[key]
+    if isinstance(v, bool) or not isinstance(v, int):
+        raise ConfigError(f"{key} باید عدد صحیح باشد، نه {v!r}")
+    return v
+
+
+def _hours(d: dict, key: str, default: tuple[int, ...]) -> tuple[int, ...]:
+    """فهرست ساعت‌های UTC (عدد صحیح ۰..۲۳) — نبودِ کلید → پیش‌فرض تاریخی."""
+    if key not in d or d[key] is None:
+        return default
+    v = d[key]
+    if not isinstance(v, (list, tuple)) or any(isinstance(h, bool) or not isinstance(h, int) or not 0 <= h <= 23 for h in v):
+        raise ConfigError(f"{key} باید فهرست ساعت‌های UTC (۰..۲۳) باشد، نه {v!r}")
+    return tuple(int(h) for h in v)
+
+
+def load_engine_cfg(path: Path = DEFAULT_CONFIG_PATH) -> EngineCfg:
+    """خواندن بخش `engine` از config.yaml → EngineCfg.
+
+    fail-open روی «نبود»: اگر فایل یا بخش یا کلید نبود، پیش‌فرض تاریخی برمی‌گردد
+    تا رفتار امروز عیناً حفظ شود. کلیدِ موجود ولی نامعتبر → ConfigError.
+    """
+    defaults = EngineCfg()
+    try:
+        raw = yaml.safe_load(path.read_text())
+    except (OSError, yaml.YAMLError):
+        return defaults
+    if not isinstance(raw, dict):
+        return defaults
+    e = raw.get("engine") or {}
+    if not isinstance(e, dict):
+        return defaults
+    pd = e.get("premium_discount") or {}
+    if not isinstance(pd, dict):
+        raise ConfigError("بخش engine.premium_discount باید dict باشد")
+    return EngineCfg(
+        analysis_trend_strength_floor=_num(e, "analysis_trend_strength_floor", defaults.analysis_trend_strength_floor),
+        anti_chase_atr_mult=_num(e, "anti_chase_atr_mult", defaults.anti_chase_atr_mult),
+        sr_wall_atr_mult=_num(e, "sr_wall_atr_mult", defaults.sr_wall_atr_mult),
+        sl_buffer_atr_mult=_num(e, "sl_buffer_atr_mult", defaults.sl_buffer_atr_mult),
+        sl_atr_mult=_num(e, "sl_atr_mult", defaults.sl_atr_mult),
+        analysis_max_stop_atr_mult=_num(e, "analysis_max_stop_atr_mult", defaults.analysis_max_stop_atr_mult),
+        analysis_tp_rr_mult=_num(e, "analysis_tp_rr_mult", defaults.analysis_tp_rr_mult),
+        dead_range_strength_max=_num(e, "dead_range_strength_max", defaults.dead_range_strength_max),
+        high_risk_hours_utc=_hours(e, "high_risk_hours_utc", defaults.high_risk_hours_utc),
+        ob_blocked_hours_utc=_hours(e, "ob_blocked_hours_utc", defaults.ob_blocked_hours_utc),
+        fvg_blocked_hours_utc=_hours(e, "fvg_blocked_hours_utc", defaults.fvg_blocked_hours_utc),
+        fvg_ranging_strength_min=_num(e, "fvg_ranging_strength_min", defaults.fvg_ranging_strength_min),
+        fvg_ranging_strength_veto=_num(e, "fvg_ranging_strength_veto", defaults.fvg_ranging_strength_veto),
+        sl_buffer_atr_mult_wide=_num(e, "sl_buffer_atr_mult_wide", defaults.sl_buffer_atr_mult_wide),
+        sl_buffer_min_points=_num(e, "sl_buffer_min_points", defaults.sl_buffer_min_points),
+        consensus_trend_strength_min=_num(e, "consensus_trend_strength_min", defaults.consensus_trend_strength_min),
+        qml_retest_atr_mult=_num(e, "qml_retest_atr_mult", defaults.qml_retest_atr_mult),
+        thrust_body_atr_mult=_num(e, "thrust_body_atr_mult", defaults.thrust_body_atr_mult),
+        thrust_wick_range_frac=_num(e, "thrust_wick_range_frac", defaults.thrust_wick_range_frac),
+        smc_min_stop_atr_mult=_num(e, "smc_min_stop_atr_mult", defaults.smc_min_stop_atr_mult),
+        smc_max_stop_atr_mult=_num(e, "smc_max_stop_atr_mult", defaults.smc_max_stop_atr_mult),
+        rtm_max_stop_atr_mult=_num(e, "rtm_max_stop_atr_mult", defaults.rtm_max_stop_atr_mult),
+        smc_tp_rr_mult=_num(e, "smc_tp_rr_mult", defaults.smc_tp_rr_mult),
+        rtm_tp_rr_mult=_num(e, "rtm_tp_rr_mult", defaults.rtm_tp_rr_mult),
+        equilibrium_fib=_num(pd, "equilibrium", defaults.equilibrium_fib),
+        extreme_premium_fib=_num(pd, "extreme_premium", defaults.extreme_premium_fib),
+        extreme_discount_fib=_num(pd, "extreme_discount", defaults.extreme_discount_fib),
+        signal_premium_fib=_num(pd, "signal_premium", defaults.signal_premium_fib),
+        signal_discount_fib=_num(pd, "signal_discount", defaults.signal_discount_fib),
+    )
+
+
+# تک‌نمونه‌ی بخش engine — در import یک‌بار از config.yaml خوانده می‌شود.
+ENGINE_CFG = load_engine_cfg()
+
+
+@dataclass(frozen=True)
+class InstrumentCfg:
+    """مشخصات ابزار — B3: قبلاً `CONTRACT_SIZE = Decimal("100")` در core/gates.py."""
+    contract_size: str = DEFAULT_CONTRACT_SIZE
+
+
+def load_instrument_cfg(path: Path = DEFAULT_CONFIG_PATH) -> InstrumentCfg:
+    """خواندن بخش `instrument` از config.yaml — نبودِ کلید → پیش‌فرض تاریخی."""
+    defaults = InstrumentCfg()
+    try:
+        raw = yaml.safe_load(path.read_text())
+    except (OSError, yaml.YAMLError):
+        return defaults
+    if not isinstance(raw, dict):
+        return defaults
+    inst = raw.get("instrument") or {}
+    if not isinstance(inst, dict):
+        return defaults
+    v = inst.get("contract_size", defaults.contract_size)
+    if isinstance(v, bool) or not isinstance(v, (int, float, str)):
+        raise ConfigError(f"contract_size باید عدد باشد، نه {v!r}")
+    size = str(v).strip()
+    try:
+        if float(size) <= 0:
+            raise ConfigError(f"contract_size باید مثبت باشد، نه {v!r}")
+    except ValueError as e:
+        raise ConfigError(f"contract_size باید عدد باشد، نه {v!r}") from e
+    return InstrumentCfg(contract_size=size)
+
+
+INSTRUMENT_CFG = load_instrument_cfg()
+
+
+# ── واژگان منبع پلن (B4: یک کتاب قانون برای استثنای sig_{source}) ──
+
+# منابعی که کف مصوب config.yaml برایشان مبناست (کف سخت‌شده‌ی یادگیری اعمال نمی‌شود)
+SIGNAL_FLOOR_EXEMPT_SOURCES: tuple[str, ...] = ("signal", "watchlist_pullback")
+WATCHLIST_PULLBACK_SOURCE = "watchlist_pullback"
+# پیشوند منبع پلن‌های ساخته‌شده از سیگنال کانال: sig_{channel}
+SIGNAL_SOURCE_PREFIX = "sig_"
+# منبع سیگنال بدون نام کانال
+BARE_SIGNAL_SOURCE = "signal"
+
+
+def plan_source_for_signal(channel: str | None) -> str:
+    """برچسب منبع پلن سیگنال — تنها جایی که sig_{source} ساخته می‌شود (B4)."""
+    ch = (channel or "").strip()
+    return f"{SIGNAL_SOURCE_PREFIX}{ch}" if ch else BARE_SIGNAL_SOURCE
+
+
+def is_floor_exempt_source(source: str) -> bool:
+    """آیا این منبع از کف سخت‌شده‌ی یادگیری معاف است؟ (B4: تنها تعریف این قاعده)
+
+    توجه: پلن‌های سیگنال کانال (`sig_{channel}`) عمداً معاف نیستند — سخت‌گیرانه‌تر
+    است و رفتار امروز سیستم همین است (گیت gates.evaluate).
+    """
+    return source in SIGNAL_FLOOR_EXEMPT_SOURCES
+
 
 def _int(d: dict, key: str) -> int:
     v = d[key]

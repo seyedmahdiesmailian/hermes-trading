@@ -12,3 +12,5 @@ PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 45 23 * * * /home/ai/.hermes/hermes-agent/venv/bin/python3 /home/ai/hermes-trading/scripts/offsite_backup.py >> /home/ai/hermes-trading/logs/offsite_backup.log 2>&1
 # b34: GitHub sync after each 15-min master tick
 */15 * * * * /bin/bash /home/ai/hermes-trading/scripts/git_sync.sh
+# A5: daily journal↔broker reconciliation (flags missed/unjournaled closes to Telegram)
+15 0 * * * cd /home/ai/hermes-trading && .venv/bin/python scripts/journal_reconcile.py >> logs/journal_reconcile.log 2>&1

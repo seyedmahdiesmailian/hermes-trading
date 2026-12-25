@@ -1,0 +1,12 @@
+[Unit]
+Description=Daily log rotation for Hermes logs (C7)
+Documentation=file:///home/ai/hermes-trading/ops/logrotate/hermes-trading
+
+[Timer]
+OnCalendar=*-*-* 04:00:00
+Persistent=true
+AccuracySec=5min
+Unit=hermes-logrotate.service
+
+[Install]
+WantedBy=timers.target

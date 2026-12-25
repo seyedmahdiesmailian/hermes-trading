@@ -1,0 +1,13 @@
+[Unit]
+Description=Log rotation for Hermes logs/*.log (C7, non-root logrotate)
+Documentation=file:///home/ai/hermes-trading/ops/logrotate/hermes-trading
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/ai/hermes-trading
+# کاربر بدون root: logrotate روی فایل‌های خودِ ai کار می‌کند و state جدا دارد.
+ExecStart=/usr/sbin/logrotate --state /home/ai/.config/logrotate/hermes-trading.state /home/ai/.config/logrotate/hermes-trading.conf
+TimeoutStartSec=120
+StandardOutput=append:/home/ai/hermes-trading/logs/logrotate.log
+StandardError=append:/home/ai/hermes-trading/logs/logrotate.log

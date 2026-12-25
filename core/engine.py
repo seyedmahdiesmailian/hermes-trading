@@ -18,13 +18,44 @@ from typing import Optional
 
 from core.entities import Candle, Plan, SetupGrade, Side, Signal, Tick
 from core.news import NewsGuard
+from core.params import ENGINE_CFG, plan_source_for_signal
 from core.smc import SMCAnalyzer, SMCView, ZoneType
 
 log = logging.getLogger(__name__)
 
 # ── پارامترهای هندسه استاپ و تارگت ────────────────────────
-SL_ATR_MULT = 1.5        # فاصله استاپ لاس = ۱.۵ × ATR
-TRAIL_ATR_MULT = 3.0     # فاصله ترلینگ استاپ = ۳.۰ × ATR
+# B3: از config.yaml (بخش engine) خوانده می‌شوند، نه literal
+SL_ATR_MULT = ENGINE_CFG.sl_atr_mult           # فاصله استاپ لاس = ۱.۵ × ATR
+TRAIL_ATR_MULT = 3.0                           # (کد مرده — B9) فاصله ترلینگ استاپ = ۳.۰ × ATR
+
+
+def premium_discount_veto(
+    side: Side,
+    smc: Optional[SMCView],
+    premium_level: float,
+    discount_level: float,
+) -> Optional[str]:
+    """B4 — تنها کتاب قانون Premium/Discount در کل سیستم.
+
+    «خرید در ناحیه گران ممنوع، فروش در ناحیه ارزان ممنوع.»
+    خروجی: "premium" | "discount" | None (بدون وتو).
+
+    آستانه‌ها per-family از config.yaml می‌آیند:
+      • قانون تحلیل روند-EMA: equilibrium_fib (۰.۵۰)
+      • وتوی زون افراطی SMC/سیگنال: extreme_*/signal_*
+    چون مرزهای ناحیه در smc.py (۰.۴۵/۰.۵۵) داخل همه‌ی این آستانه‌ها هستند،
+    شرط «zone == PREMIUM» برای آستانه‌های ≥۰.۵۵ و «zone == DISCOUNT» برای
+    آستانه‌های ≤۰.۴۵ همیشه با شرط فیبوناچی معادل است؛ پس یک تابع فیبوناچی‌محور
+    برای همه‌ی مسیرها کافی است (تست هم‌ارزی: tests/test_gates_stage2.py).
+    """
+    if smc is None:
+        return None
+    fib = smc.fib_level
+    if side == Side.BUY and fib > premium_level:
+        return "premium"
+    if side == Side.SELL and fib < discount_level:
+        return "discount"
+    return None
 
 
 @dataclass(frozen=True)
@@ -202,8 +233,9 @@ class Engine:
             return None
 
         # b248: فیلتر کف قدرت روند — وتوی ورود در فاز رنج بدون روند
-        if view.trend_strength < 0.15:
-            log.info("تحلیل خودکار رد شد: قدرت روند ضعیف است (%.2f < 0.15) — بازار در فاز رنج", view.trend_strength)
+        trend_floor = ENGINE_CFG.analysis_trend_strength_floor
+        if view.trend_strength < trend_floor:
+            log.info("تحلیل خودکار رد شد: قدرت روند ضعیف است (%.2f < %.2f) — بازار در فاز رنج", view.trend_strength, trend_floor)
             return None
 
         closes = [c.close for c in candles[-60:]]
@@ -248,52 +280,57 @@ class Engine:
 
         # فیلتر ۲: عدم تعقیب قیمت امتدادیافته (Anti-Chasing Mean Reversion Filter)
         dist_to_mean = abs(last - e20)
-        if dist_to_mean > 0.85 * view.atr:
-            log.info("تحلیل خودکار رد شد: قیمت امتداد یافته (فاصله از EMA20: %.2f > ATR %.2f) — در انتظار پولبک", dist_to_mean, 0.85 * view.atr)
+        anti_chase = ENGINE_CFG.anti_chase_atr_mult * view.atr
+        if dist_to_mean > anti_chase:
+            log.info("تحلیل خودکار رد شد: قیمت امتداد یافته (فاصله از EMA20: %.2f > ATR %.2f) — در انتظار پولبک", dist_to_mean, anti_chase)
             return None
 
         # فیلتر ۳: قانون طلایی اسمارت مانی (SMC Strict Premium/Discount Rule)
+        # B4: همان کتاب قانون واحد — این مسیر سخت‌گیرانه‌ترین آستانه (equilibrium) را دارد
         if view.smc is not None:
-            # خرید فقط و فقط در محدوده ارزان‌فروشی (Discount <= 50%) مجاز است
-            if side == Side.BUY and view.smc.fib_level > 0.50:
-                log.info("تحلیل رد شد: خرید در ناحیه گران (Premium fib=%.2f > 0.50) خلاف اصول نقدینگی SMC", view.smc.fib_level)
+            pd_veto = premium_discount_veto(
+                side, view.smc, ENGINE_CFG.equilibrium_fib, ENGINE_CFG.equilibrium_fib
+            )
+            if pd_veto == "premium":
+                log.info("تحلیل رد شد: خرید در ناحیه گران (Premium fib=%.2f > %.2f) خلاف اصول نقدینگی SMC", view.smc.fib_level, ENGINE_CFG.equilibrium_fib)
                 return None
-            # فروش فقط و فقط در محدوده گران‌فروشی (Premium >= 50%) مجاز است
-            if side == Side.SELL and view.smc.fib_level < 0.50:
-                log.info("تحلیل رد شد: فروش در ناحیه ارزان (Discount fib=%.2f < 0.50) خلاف اصول نقدینگی SMC", view.smc.fib_level)
+            if pd_veto == "discount":
+                log.info("تحلیل رد شد: فروش در ناحیه ارزان (Discount fib=%.2f < %.2f) خلاف اصول نقدینگی SMC", view.smc.fib_level, ENGINE_CFG.equilibrium_fib)
                 return None
 
         entry = view.last_price
 
         # فیلتر ۴: سد حمایت و مقاومت کلیدی (جلوگیری از ورود مستقیم به دیواره حمایت/مقاومت متراکم)
+        sr_wall = view.atr * ENGINE_CFG.sr_wall_atr_mult
         if side == Side.SELL and view.support > 0:
             dist_to_sup = entry - view.support
-            if 0 < dist_to_sup < view.atr * 0.5:
+            if 0 < dist_to_sup < sr_wall:
                 log.info("تحلیل خودکار رد شد: قیمت در آستانه برخورد به کف حمایت (%.2f) است — فاصله: %.2f", view.support, dist_to_sup)
                 return None
         if side == Side.BUY and view.resistance > 0:
             dist_to_res = view.resistance - entry
-            if 0 < dist_to_res < view.atr * 0.5:
+            if 0 < dist_to_res < sr_wall:
                 log.info("تحلیل خودکار رد شد: قیمت در آستانه برخورد به سقف مقاومت (%.2f) است — فاصله: %.2f", view.resistance, dist_to_res)
                 return None
         recent_window = candles[-10:]
-        buffer = round(view.atr * 0.15, 2)
+        buffer = round(view.atr * ENGINE_CFG.sl_buffer_atr_mult, 2)
 
-        # استاپ‌لاس ساختاری پشت پیووت سوئینگ ۱۰ کندل اخیر با کف ایمنی ۱.۵ برابر ATR
+        # استاپ‌لاس ساختاری پشت پیووت سوینگ ۱۰ کندل اخیر با کف ایمنی ۱.۵ برابر ATR
+        max_stop_dist = view.atr * ENGINE_CFG.analysis_max_stop_atr_mult
         if side == Side.BUY:
             swing_low = min(c.low for c in recent_window)
             sl = min(swing_low - buffer, entry - view.atr * SL_ATR_MULT)
-            if (entry - sl) > view.atr * 2.5:
-                sl = entry - view.atr * 2.5
+            if (entry - sl) > max_stop_dist:
+                sl = entry - max_stop_dist
             sl = round(sl, 2)
-            tp = round(entry + abs(entry - sl) * 2.0, 2)
+            tp = round(entry + abs(entry - sl) * ENGINE_CFG.analysis_tp_rr_mult, 2)
         else:
             swing_high = max(c.high for c in recent_window)
             sl = max(swing_high + buffer, entry + view.atr * SL_ATR_MULT)
-            if (sl - entry) > view.atr * 2.5:
-                sl = entry + view.atr * 2.5
+            if (sl - entry) > max_stop_dist:
+                sl = entry + max_stop_dist
             sl = round(sl, 2)
-            tp = round(entry - abs(sl - entry) * 2.0, 2)
+            tp = round(entry - abs(sl - entry) * ENGINE_CFG.analysis_tp_rr_mult, 2)
 
         if entry <= 0 or sl <= 0:
             return None
@@ -344,22 +381,22 @@ class Engine:
             return None
 
         # فیلتر فاز رنج مرده (Dead Range Filter): وتوی ورود ستاپ‌های خودکار در رنج‌های فلت بدون جهت
-        if view.trend == "ranging" and view.trend_strength < 0.12:
-            log.info("ستاپ SMC رد شد: بازار در فاز رنج مرده یا شتاب ضعیف (str=%.2f < 0.12)", view.trend_strength)
+        if view.trend == "ranging" and view.trend_strength < ENGINE_CFG.dead_range_strength_max:
+            log.info("ستاپ SMC رد شد: بازار در فاز رنج مرده یا شتاب ضعیف (str=%.2f < %.2f)", view.trend_strength, ENGINE_CFG.dead_range_strength_max)
             return None
 
         # فیلتر ساعات پرریسک نوسانی و اخبار کلان (12, 15, 18, 20 UTC)
         if candles[-1].time > 100000000:
             t_utc = int(candles[-1].time // 3600 % 24)
-            if t_utc in (12, 15, 18, 20):
+            if t_utc in ENGINE_CFG.high_risk_hours_utc:
                 log.info("ستاپ SMC رد شد: ساعت پرریسک اقتصادی یا افت نقدینگی (%02d:00 UTC)", t_utc)
                 return None
 
         entry = view.last_price
         smc = view.smc
-        buffer = round(view.atr * 0.15, 2)
-        sl_buf_buy = max(round(view.atr * 0.25, 2), 0.40)
-        sl_buf_sell = max(round(view.atr * 0.25, 2), 0.40) + round(view.spread, 2)
+        buffer = round(view.atr * ENGINE_CFG.sl_buffer_atr_mult, 2)
+        sl_buf_buy = max(round(view.atr * ENGINE_CFG.sl_buffer_atr_mult_wide, 2), ENGINE_CFG.sl_buffer_min_points)
+        sl_buf_sell = max(round(view.atr * ENGINE_CFG.sl_buffer_atr_mult_wide, 2), ENGINE_CFG.sl_buffer_min_points) + round(view.spread, 2)
 
         # هماهنگی با روند کلان تایم‌فریم بالاتر (H1 Trend Filter)
         h1_bias = "NEUTRAL"
@@ -384,16 +421,17 @@ class Engine:
                 h4_bias = "BEARISH"
 
         # اجماع جهت‌نمای چندگانه (Multi-Timeframe Trend Consensus)
+        consensus_str = ENGINE_CFG.consensus_trend_strength_min
         bullish_signals = (
             (1 if view.trend == "bullish" else 0) +
-            (1 if view.trend_strength >= 0.15 and view.trend == "bullish" else 0) +
+            (1 if view.trend_strength >= consensus_str and view.trend == "bullish" else 0) +
             (1 if (smc.bias == "bullish" or getattr(smc, "trend", "") == "bullish") else 0) +
             (1 if h1_bias == "BULLISH" else 0) +
             (1 if h4_bias == "BULLISH" else 0)
         )
         bearish_signals = (
             (1 if view.trend == "bearish" else 0) +
-            (1 if view.trend_strength >= 0.15 and view.trend == "bearish" else 0) +
+            (1 if view.trend_strength >= consensus_str and view.trend == "bearish" else 0) +
             (1 if (smc.bias == "bearish" or getattr(smc, "trend", "") == "bearish") else 0) +
             (1 if h1_bias == "BEARISH" else 0) +
             (1 if h4_bias == "BEARISH" else 0)
@@ -405,13 +443,13 @@ class Engine:
         # ── ۱. ستاپ فوق‌العاده بازگشتی RTM Quasimodo (QML - گرید ممتاز ۶۸٪ وین‌ریت) ──
         if smc.qml is not None:
             qml = smc.qml
-            retesting_qml = abs(entry - qml.level) <= view.atr * 0.50
+            retesting_qml = abs(entry - qml.level) <= view.atr * ENGINE_CFG.qml_retest_atr_mult
             last_c = candles[-1]
             c_range = max(0.01, last_c.high - last_c.low)
             upper_wick = last_c.high - max(last_c.open, last_c.close)
             lower_wick = min(last_c.open, last_c.close) - last_c.low
-            is_bullish_thrust = (last_c.close > last_c.open) and ((last_c.close - last_c.open) > view.atr * 0.35) and (upper_wick < c_range * 0.20)
-            is_bearish_thrust = (last_c.close < last_c.open) and ((last_c.open - last_c.close) > view.atr * 0.35) and (lower_wick < c_range * 0.20)
+            is_bullish_thrust = (last_c.close > last_c.open) and ((last_c.close - last_c.open) > view.atr * ENGINE_CFG.thrust_body_atr_mult) and (upper_wick < c_range * ENGINE_CFG.thrust_wick_range_frac)
+            is_bearish_thrust = (last_c.close < last_c.open) and ((last_c.open - last_c.close) > view.atr * ENGINE_CFG.thrust_body_atr_mult) and (lower_wick < c_range * ENGINE_CFG.thrust_wick_range_frac)
 
             if qml.qml_type == "BEARISH_QML" and retesting_qml:
                 if is_bullish_thrust:
@@ -419,13 +457,13 @@ class Engine:
                 elif is_overall_bullish or h1_bias == "BULLISH":
                     log.info("ستاپ QML رد شد: فروش در تضاد با اجماع صعودی قدرتمند بازار")
                 else:
-                    min_stop = round(view.atr * 1.2, 2)
-                    max_stop = round(view.atr * 2.5, 2)
+                    min_stop = round(view.atr * ENGINE_CFG.smc_min_stop_atr_mult, 2)
+                    max_stop = round(view.atr * ENGINE_CFG.rtm_max_stop_atr_mult, 2)
                     sl = round(qml.invalidation + sl_buf_sell, 2)
                     if (sl - entry) < min_stop:
                         sl = round(entry + min_stop, 2)
                     if (sl - entry) <= max_stop:
-                        tp = round(min(qml.target, entry - (sl - entry) * 2.5), 2)
+                        tp = round(min(qml.target, entry - (sl - entry) * ENGINE_CFG.rtm_tp_rr_mult), 2)
                         rr = round(abs(entry - tp) / max(0.1, abs(sl - entry)), 2)
                         return Plan(
                             plan_id=f"rtm-qml-{int(candles[-1].time)}",
@@ -449,13 +487,13 @@ class Engine:
                 elif is_overall_bearish or h1_bias == "BEARISH":
                     log.info("ستاپ QML رد شد: خرید در تضاد با اجماع نزولی قدرتمند بازار")
                 else:
-                    min_stop = round(view.atr * 1.2, 2)
-                    max_stop = round(view.atr * 2.5, 2)
+                    min_stop = round(view.atr * ENGINE_CFG.smc_min_stop_atr_mult, 2)
+                    max_stop = round(view.atr * ENGINE_CFG.rtm_max_stop_atr_mult, 2)
                     sl = round(qml.invalidation - sl_buf_buy, 2)
                     if (entry - sl) < min_stop:
                         sl = round(entry - min_stop, 2)
                     if (entry - sl) <= max_stop:
-                        tp = round(max(qml.target, entry + (entry - sl) * 2.5), 2)
+                        tp = round(max(qml.target, entry + (entry - sl) * ENGINE_CFG.rtm_tp_rr_mult), 2)
                         rr = round(abs(tp - entry) / max(0.1, abs(entry - sl)), 2)
                         return Plan(
                             plan_id=f"rtm-qml-{int(candles[-1].time)}",
@@ -480,12 +518,12 @@ class Engine:
             else:
                 sweep_ref = max(candles[-1].high, smc.asia_high) if smc.asia_high > 0 else smc.swing_high
                 sl = round(sweep_ref + buffer, 2)
-                min_stop = round(view.atr * 1.2, 2)
-                max_stop = round(view.atr * 2.2, 2)
+                min_stop = round(view.atr * ENGINE_CFG.smc_min_stop_atr_mult, 2)
+                max_stop = round(view.atr * ENGINE_CFG.smc_max_stop_atr_mult, 2)
                 if (sl - entry) < min_stop:
                     sl = round(entry + min_stop, 2)
                 if (sl - entry) <= max_stop:
-                    tp = round(entry - (sl - entry) * 2.5, 2)
+                    tp = round(entry - (sl - entry) * ENGINE_CFG.rtm_tp_rr_mult, 2)
                     rr = round(abs(entry - tp) / max(0.1, abs(sl - entry)), 2)
                     return Plan(
                         plan_id=f"smc-judas-{int(candles[-1].time)}",
@@ -509,12 +547,12 @@ class Engine:
             else:
                 sweep_ref = min(candles[-1].low, smc.asia_low) if smc.asia_low > 0 else smc.swing_low
                 sl = round(sweep_ref - buffer, 2)
-                min_stop = round(view.atr * 1.2, 2)
-                max_stop = round(view.atr * 2.2, 2)
+                min_stop = round(view.atr * ENGINE_CFG.smc_min_stop_atr_mult, 2)
+                max_stop = round(view.atr * ENGINE_CFG.smc_max_stop_atr_mult, 2)
                 if (entry - sl) < min_stop:
                     sl = round(entry - min_stop, 2)
                 if (entry - sl) <= max_stop:
-                    tp = round(entry + (entry - sl) * 2.5, 2)
+                    tp = round(entry + (entry - sl) * ENGINE_CFG.rtm_tp_rr_mult, 2)
                     rr = round(abs(tp - entry) / max(0.1, abs(entry - sl)), 2)
                     return Plan(
                         plan_id=f"smc-judas-{int(candles[-1].time)}",
@@ -545,7 +583,7 @@ class Engine:
                 # فیلتر ساعات کم‌حجم لندن فیکس / بعدازظهر نیویورک برای Order Block (ساعت ۱۷ UTC)
                 if candles[-1].time > 100000000:
                     t_utc = int(candles[-1].time // 3600 % 24)
-                    if t_utc == 17:
+                    if t_utc in ENGINE_CFG.ob_blocked_hours_utc:
                         continue
 
                 allow_buy_ob = (is_overall_bullish or (view.trend == "bullish" and h1_bias != "BEARISH")) or smc.zone == ZoneType.DISCOUNT
@@ -555,17 +593,19 @@ class Engine:
                     if is_overall_bearish or h1_bias == "BEARISH" or smc.bias == "bearish":
                         log.info("ستاپ SMC رد شد: خرید Order Block در تضاد با روند نزولی بازار")
                         continue
-                    if smc.zone == ZoneType.PREMIUM and smc.fib_level > 0.80:
+                    if premium_discount_veto(
+                        Side.BUY, smc, ENGINE_CFG.extreme_premium_fib, ENGINE_CFG.extreme_discount_fib
+                    ) == "premium":
                         log.info("ستاپ SMC رد شد: خرید Order Block در سقف رنج (Fib %.2f) پرریسک است", smc.fib_level)
                         continue
                     if (ob.bottom - buffer <= entry <= ob.top + buffer) and last_c.low <= ob.top and last_c.close >= ob.midpoint:
-                        min_stop = round(view.atr * 1.2, 2)
-                        max_stop = round(view.atr * 2.2, 2)
+                        min_stop = round(view.atr * ENGINE_CFG.smc_min_stop_atr_mult, 2)
+                        max_stop = round(view.atr * ENGINE_CFG.smc_max_stop_atr_mult, 2)
                         sl = round(ob.bottom - sl_buf_buy, 2)
                         if (entry - sl) < min_stop:
                             sl = round(entry - min_stop, 2)
                         if (entry - sl) <= max_stop:
-                            tp = round(entry + (entry - sl) * 2.0, 2)
+                            tp = round(entry + (entry - sl) * ENGINE_CFG.smc_tp_rr_mult, 2)
                             rr = round(abs(tp - entry) / max(0.1, abs(entry - sl)), 2)
                             return Plan(
                                 plan_id=f"smc-ob-{int(candles[-1].time)}",
@@ -587,17 +627,19 @@ class Engine:
                     if is_overall_bullish or h1_bias == "BULLISH" or smc.bias == "bullish":
                         log.info("ستاپ SMC رد شد: فروش Order Block در تضاد با روند صعودی بازار")
                         continue
-                    if smc.zone == ZoneType.DISCOUNT and smc.fib_level < 0.20:
+                    if premium_discount_veto(
+                        Side.SELL, smc, ENGINE_CFG.extreme_premium_fib, ENGINE_CFG.extreme_discount_fib
+                    ) == "discount":
                         log.info("ستاپ SMC رد شد: فروش Order Block در کف رنج (Fib %.2f) پرریسک است", smc.fib_level)
                         continue
                     if (ob.bottom - buffer <= entry <= ob.top + buffer) and last_c.high >= ob.bottom and last_c.close <= ob.midpoint:
-                        min_stop = round(view.atr * 1.2, 2)
-                        max_stop = round(view.atr * 2.2, 2)
+                        min_stop = round(view.atr * ENGINE_CFG.smc_min_stop_atr_mult, 2)
+                        max_stop = round(view.atr * ENGINE_CFG.smc_max_stop_atr_mult, 2)
                         sl = round(ob.top + sl_buf_sell, 2)
                         if (sl - entry) < min_stop:
                             sl = round(entry + min_stop, 2)
                         if (sl - entry) <= max_stop:
-                            tp = round(entry - (sl - entry) * 2.0, 2)
+                            tp = round(entry - (sl - entry) * ENGINE_CFG.smc_tp_rr_mult, 2)
                             rr = round(abs(entry - tp) / max(0.1, abs(sl - entry)), 2)
                             return Plan(
                                 plan_id=f"smc-ob-{int(candles[-1].time)}",
@@ -622,13 +664,13 @@ class Engine:
                 if ftr.ftr_type == "DEMAND_FTR" and smc.zone == ZoneType.DISCOUNT:
                     if last_c.low <= ftr.base_top and last_c.close >= ftr.base_bottom:
                         if h1_bias != "BEARISH":
-                            min_stop = round(view.atr * 1.2, 2)
-                            max_stop = round(view.atr * 2.2, 2)
+                            min_stop = round(view.atr * ENGINE_CFG.smc_min_stop_atr_mult, 2)
+                            max_stop = round(view.atr * ENGINE_CFG.smc_max_stop_atr_mult, 2)
                             sl = round(ftr.base_bottom - sl_buf_buy, 2)
                             if (entry - sl) < min_stop:
                                 sl = round(entry - min_stop, 2)
                             if (entry - sl) <= max_stop:
-                                tp = round(entry + (entry - sl) * 2.5, 2)
+                                tp = round(entry + (entry - sl) * ENGINE_CFG.rtm_tp_rr_mult, 2)
                                 rr = round(abs(tp - entry) / max(0.1, abs(entry - sl)), 2)
                                 return Plan(
                                     plan_id=f"rtm-ftr-{int(candles[-1].time)}",
@@ -649,13 +691,13 @@ class Engine:
                 elif ftr.ftr_type == "SUPPLY_FTR" and smc.zone == ZoneType.PREMIUM:
                     if last_c.high >= ftr.base_bottom and last_c.close <= ftr.base_top:
                         if h1_bias != "BULLISH":
-                            min_stop = round(view.atr * 1.2, 2)
-                            max_stop = round(view.atr * 2.2, 2)
+                            min_stop = round(view.atr * ENGINE_CFG.smc_min_stop_atr_mult, 2)
+                            max_stop = round(view.atr * ENGINE_CFG.smc_max_stop_atr_mult, 2)
                             sl = round(ftr.base_top + sl_buf_sell, 2)
                             if (sl - entry) < min_stop:
                                 sl = round(entry + min_stop, 2)
                             if (sl - entry) <= max_stop:
-                                tp = round(entry - (sl - entry) * 2.5, 2)
+                                tp = round(entry - (sl - entry) * ENGINE_CFG.rtm_tp_rr_mult, 2)
                                 rr = round(abs(entry - tp) / max(0.1, abs(sl - entry)), 2)
                                 return Plan(
                                     plan_id=f"rtm-ftr-{int(candles[-1].time)}",
@@ -675,11 +717,11 @@ class Engine:
 
         # ── ۵. ستاپ برخورد به شکاف ارزش منصفانه (Fair Value Gap - FVG Retest) ──
         unfilled_fvgs = [f for f in smc.unfilled_fvgs if not f.filled]
-        if unfilled_fvgs and (view.trend != "ranging" or is_overall_bullish or is_overall_bearish or view.trend_strength >= 0.30):
+        if unfilled_fvgs and (view.trend != "ranging" or is_overall_bullish or is_overall_bearish or view.trend_strength >= ENGINE_CFG.fvg_ranging_strength_min):
             # فیلتر ساعات کم‌حجم و رنج نوسانی آسیا برای FVG ادامه‌دهنده (ساعات ۰۲، ۰۳، ۰۴ UTC)
             if candles[-1].time > 100000000:
                 t_utc = int(candles[-1].time // 3600 % 24)
-                if t_utc in (2, 3, 4):
+                if t_utc in ENGINE_CFG.fvg_blocked_hours_utc:
                     return None
 
             last_c = candles[-1]
@@ -690,7 +732,7 @@ class Engine:
                     continue
 
                 # در فاز رنج، شتاب روند باید حداقل ۰.۲۰ باشد تا مانع گیرافتادن در تله‌های نقدینگی شود
-                if view.trend == "ranging" and view.trend_strength < 0.20:
+                if view.trend == "ranging" and view.trend_strength < ENGINE_CFG.fvg_ranging_strength_veto:
                     continue
 
                 allow_buy_fvg = (is_overall_bullish or (view.is_trending and view.trend == "bullish" and h1_bias != "BEARISH")) or smc.zone == ZoneType.DISCOUNT
@@ -700,18 +742,20 @@ class Engine:
                     if is_overall_bearish or h1_bias == "BEARISH" or view.trend == "bearish" or smc.bias == "bearish":
                         log.info("ستاپ SMC رد شد: خرید FVG در تضاد با روند نزولی بازار")
                         continue
-                    if smc.zone == ZoneType.PREMIUM and smc.fib_level > 0.80:
+                    if premium_discount_veto(
+                        Side.BUY, smc, ENGINE_CFG.extreme_premium_fib, ENGINE_CFG.extreme_discount_fib
+                    ) == "premium":
                         log.info("ستاپ SMC رد شد: خرید FVG در سقف رنج (Fib %.2f) پرریسک است", smc.fib_level)
                         continue
                     # b247: Consequent Encroachment 50% و ورود در مجاورت گپ بدون تعقیب قیمت در اوج
                     if (fvg.bottom <= entry <= fvg.top + buffer) and last_c.low <= fvg.top and last_c.close >= fvg.midpoint:
-                        min_stop = round(view.atr * 1.2, 2)
-                        max_stop = round(view.atr * 2.2, 2)
+                        min_stop = round(view.atr * ENGINE_CFG.smc_min_stop_atr_mult, 2)
+                        max_stop = round(view.atr * ENGINE_CFG.smc_max_stop_atr_mult, 2)
                         sl = round(fvg.bottom - sl_buf_buy, 2)
                         if (entry - sl) < min_stop:
                             sl = round(entry - min_stop, 2)
                         if (entry - sl) <= max_stop:
-                            tp = round(entry + (entry - sl) * 2.0, 2)
+                            tp = round(entry + (entry - sl) * ENGINE_CFG.smc_tp_rr_mult, 2)
                             rr = round(abs(tp - entry) / max(0.1, abs(entry - sl)), 2)
                             return Plan(
                                 plan_id=f"smc-fvg-{int(candles[-1].time)}",
@@ -733,18 +777,20 @@ class Engine:
                     if is_overall_bullish or h1_bias == "BULLISH" or view.trend == "bullish" or smc.bias == "bullish":
                         log.info("ستاپ SMC رد شد: فروش FVG در تضاد با روند صعودی بازار")
                         continue
-                    if smc.zone == ZoneType.DISCOUNT and smc.fib_level < 0.20:
+                    if premium_discount_veto(
+                        Side.SELL, smc, ENGINE_CFG.extreme_premium_fib, ENGINE_CFG.extreme_discount_fib
+                    ) == "discount":
                         log.info("ستاپ SMC رد شد: فروش FVG در کف رنج (Fib %.2f) پرریسک است", smc.fib_level)
                         continue
                     # b247: Consequent Encroachment 50% و ورود در مجاورت گپ بدون تعقیب قیمت در کف
                     if (fvg.bottom - buffer <= entry <= fvg.top) and last_c.high >= fvg.bottom and last_c.close <= fvg.midpoint:
-                        min_stop = round(view.atr * 1.2, 2)
-                        max_stop = round(view.atr * 2.2, 2)
+                        min_stop = round(view.atr * ENGINE_CFG.smc_min_stop_atr_mult, 2)
+                        max_stop = round(view.atr * ENGINE_CFG.smc_max_stop_atr_mult, 2)
                         sl = round(fvg.top + sl_buf_sell, 2)
                         if (sl - entry) < min_stop:
                             sl = round(entry + min_stop, 2)
                         if (sl - entry) <= max_stop:
-                            tp = round(entry - (sl - entry) * 2.0, 2)
+                            tp = round(entry - (sl - entry) * ENGINE_CFG.smc_tp_rr_mult, 2)
                             rr = round(abs(entry - tp) / max(0.1, abs(sl - entry)), 2)
                             zone_desc = "پرمیوم" if smc.zone == ZoneType.PREMIUM else "تعادلی"
                             return Plan(
@@ -809,11 +855,15 @@ class Engine:
                 return None
 
         # فیلتر ۴: وتوی تله نقدینگی خرد (Retail Trap Protection)
+        # B4: کتاب قانون واحد — این آستانه همان آستانه evaluate_signal است (۰.۷۵/۰.۲۵)
         if view.smc is not None:
-            if sig.side == Side.BUY and view.smc.zone == ZoneType.PREMIUM and view.smc.fib_level > 0.75:
+            pd_veto = premium_discount_veto(
+                sig.side, view.smc, ENGINE_CFG.signal_premium_fib, ENGINE_CFG.signal_discount_fib
+            )
+            if pd_veto == "premium":
                 log.info("سیگنال خرید در سقف قیمت (Extreme Premium) وتو شد")
                 return None
-            if sig.side == Side.SELL and view.smc.zone == ZoneType.DISCOUNT and view.smc.fib_level < 0.25:
+            if pd_veto == "discount":
                 log.info("سیگنال فروش در کف قیمت (Extreme Discount) وتو شد")
                 return None
 
@@ -829,7 +879,7 @@ class Engine:
             take_profit=sig.tp,
             volume=0.0,
             grade=grade,
-            source=f"sig_{sig.source}" if getattr(sig, "source", "") else "signal",
+            source=plan_source_for_signal(getattr(sig, "source", "")),
             timeframe=timeframe,
             rr=round(rr, 3),
             confidence=sig.confidence,
@@ -861,11 +911,16 @@ class Engine:
                 return "REJECT", None, None
 
         # فیلتر تله نقدینگی سقف و کف -> رد قطعی
+        # B4: کتاب قانون واحد — قبلاً ۰.۸۰/۰.۲۰ بود و با plan_from_signal (۰.۷۵/۰.۲۵) ناسازگار؛
+        # اکنون هر دو یک آستانه دارند (سخت‌گیرانه‌تر: ۰.۷۵/۰.۲۵).
         if view.smc is not None:
-            if sig.side == Side.BUY and view.smc.zone == ZoneType.PREMIUM and view.smc.fib_level > 0.80:
+            pd_veto = premium_discount_veto(
+                sig.side, view.smc, ENGINE_CFG.signal_premium_fib, ENGINE_CFG.signal_discount_fib
+            )
+            if pd_veto == "premium":
                 log.info("سیگنال رد شد: خرید در سقف قیمت")
                 return "REJECT", None, None
-            if sig.side == Side.SELL and view.smc.zone == ZoneType.DISCOUNT and view.smc.fib_level < 0.20:
+            if pd_veto == "discount":
                 log.info("سیگنال رد شد: فروش در کف قیمت")
                 return "REJECT", None, None
 
@@ -965,8 +1020,10 @@ class Engine:
                 score += 0.10
 
             # جریمه سنگین تله نقدینگی: خرید در سقف یا فروش در کف
-            if (side == Side.BUY and view.smc.zone == ZoneType.PREMIUM and view.smc.fib_level > 0.80) or \
-               (side == Side.SELL and view.smc.zone == ZoneType.DISCOUNT and view.smc.fib_level < 0.20):
+            # B4: همان کتاب قانون واحد (آستانه زون افراطی)
+            if premium_discount_veto(
+                side, view.smc, ENGINE_CFG.extreme_premium_fib, ENGINE_CFG.extreme_discount_fib
+            ) is not None:
                 score -= 0.30
 
         # پاداش همگرایی واگرایی مومنتوم (RSI Divergence)

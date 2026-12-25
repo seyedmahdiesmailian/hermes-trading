@@ -2,9 +2,11 @@
 Description=Hermes Trading Daemon (one process, one loop, one source of truth)
 After=network-online.target
 Wants=network-online.target
-# fail-closed: اگر دیمن کرش کرد، با تأخیر دوباره بیاید
-StartLimitIntervalSec=300
-StartLimitBurst=5
+# C3: هیچ سقف ری‌استارتی نیست. قبلاً StartLimitIntervalSec=300/StartLimitBurst=5
+# بود ⇒ بعد از ۵ کرش در ۵ دقیقه، یونیت در حالت failed می‌ماند و تا
+# `systemctl --user reset-failed` دستی هیچ‌وقت برنمی‌گشت. Restart=always با
+# StartLimitIntervalSec=0 یعنی تا ابد (هر ۱۰ ثانیه) تلاش مجدد.
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple

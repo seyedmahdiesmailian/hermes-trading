@@ -1,0 +1,15 @@
+[Unit]
+Description=Hermes Trading Command Bot (Telegram commands)
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/ai/hermes-trading
+ExecStart=/home/ai/hermes-trading/.venv/bin/python3 /home/ai/hermes-trading/scripts/command_bot.py
+Restart=always
+RestartSec=10
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target

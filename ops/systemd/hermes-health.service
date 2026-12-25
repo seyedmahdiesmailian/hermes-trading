@@ -1,0 +1,13 @@
+[Unit]
+Description=Hermes system health snapshot (scripts/system_health.py)
+Documentation=file:///home/ai/hermes-trading/ops/README.md
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/ai/hermes-trading
+ExecStart=/home/ai/hermes-trading/.venv/bin/python /home/ai/hermes-trading/scripts/system_health.py
+# C6: قبلاً این اسکریپت هیچ زمان‌بندی‌ای نداشت و عملاً مرده بود.
+TimeoutStartSec=120
+StandardOutput=append:/home/ai/hermes-trading/logs/system_health.log
+StandardError=append:/home/ai/hermes-trading/logs/system_health.log

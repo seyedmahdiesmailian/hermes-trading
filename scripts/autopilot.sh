@@ -97,7 +97,7 @@ unless NO trader item applies). Implement/analyze it fully in '"$REPO_ROOT"', th
 HARD RULES (violating any = revert everything):
 - NEVER place/close/modify trades. Never call bridge order endpoints
   (open/close/modify). Read-only bridge calls (rates/tick/history/balance) are fine.
-- NEVER edit .env, DRY_RUN, systemd units, crontab, or anything on 192.169.22.102.
+- NEVER edit .env, DRY_RUN, systemd units, crontab, or anything on the Windows VM.
 - NEVER weaken risk gates, min_rr, position caps, cooldown, DEFCON, market hours.
 - Backtests must use engines/backtest_real.run_backtest (live-parity funnel),
   not hand-written copies of the funnel.

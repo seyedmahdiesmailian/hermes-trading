@@ -1,0 +1,11 @@
+[Unit]
+Description=Run the Hermes heartbeat push every 5 minutes (C2)
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=5min
+AccuracySec=30s
+Unit=hermes-heartbeat-push.service
+
+[Install]
+WantedBy=timers.target

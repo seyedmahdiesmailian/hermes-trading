@@ -34,31 +34,33 @@ PYTHON="$VENV_DIR/bin/python"
 # must create every directory the daemons write to (files self-create).
 mkdir -p logs data/commands data/xau_plan/plan_history data/trading \
   data/signals data/calendar data/ops data/backtest
-chmod +x scripts/*.sh scripts/hermes_cron.sh scripts/bridge_health_monitor.py 2>/dev/null || true
+chmod +x scripts/*.sh scripts/bridge_health_monitor.py 2>/dev/null || true
 
-# 4. systemd user services (position + signal daemons + ops dashboard bot)
+# 4. systemd user services (one daemon: entry/hermes.py + dashboard/command bots)
+# F1: hermes-position/hermes-signal were dead units whose targets no longer
+# exist; the live install runs hermes-daemon plus the two Telegram bots.
 echo "── systemd user services"
 mkdir -p ~/.config/systemd/user
-cp ops/systemd/hermes-position.service \
-   ops/systemd/hermes-signal.service \
+cp ops/systemd/hermes-daemon.service \
    ops/systemd/hermes-dashboard.service \
+   ops/systemd/hermes-command-bot.service \
    ~/.config/systemd/user/
 # Containers and CI often have systemctl installed but no user bus. Do not
 # abort dependency setup and verification in that environment; a real Linux
 # deployment still reloads/enables the services when the user bus exists.
 if systemctl --user daemon-reload 2>/dev/null; then
-  systemctl --user enable --now hermes-position hermes-signal hermes-dashboard \
+  systemctl --user enable --now hermes-daemon hermes-dashboard hermes-command-bot \
     || echo "⚠️ services failed to start — check journalctl --user"
   loginctl enable-linger "$(id -un)" 2>/dev/null || true
 else
   echo "⚠️ user systemd unavailable — service activation skipped"
 fi
 
-# 5. crontab (master cycle, health monitor, backup, git sync, autopilot)
+# 5. crontab (side jobs only — the trading cycle lives in hermes-daemon)
 if ! command -v crontab >/dev/null 2>&1; then
   echo "⚠️ crontab unavailable — scheduled jobs skipped"
-elif crontab -l 2>/dev/null | grep -q "hermes_cron.sh"; then
-  echo "── crontab already set (hermes_cron.sh present); not overwriting"
+elif crontab -l 2>/dev/null | grep -qE "offsite_backup|journal_reconcile|git_sync"; then
+  echo "── crontab already set (Hermes jobs present); not overwriting"
 else
   echo "── installing crontab from ops/cron/crontab.root.txt"
   crontab ops/cron/crontab.root.txt
@@ -69,7 +71,7 @@ fi
 # otherwise make a failed suite look successful to setup's `set -e`.
 echo "── running test suite"
 TEST_LOG="$(mktemp)"
-if ! "$PYTHON" -m unittest discover -s tests >"$TEST_LOG" 2>&1; then
+if ! "$PYTHON" -m pytest tests -q >"$TEST_LOG" 2>&1; then
   echo "❌ test suite failed — last 80 lines:"
   tail -n 80 "$TEST_LOG"
   rm -f "$TEST_LOG"
@@ -81,10 +83,17 @@ rm -f "$TEST_LOG"
 # 7. Connectivity checks (non-fatal)
 echo "── bridge"
 "$PYTHON" -c "
-from bridge_client import BridgeClient
-h = BridgeClient().health()
-print('✅ bridge ok' if h.get('ok') else '❌ bridge unreachable — Windows VM :5050 (docs/DEPLOY.md step 5)')" 2>/dev/null || echo "❌ bridge unreachable"
+from core import hostcfg
+import urllib.request
+try:
+    with urllib.request.urlopen(hostcfg.bridge_url() + '/health', timeout=10) as r:
+        print('✅ bridge ok' if r.status == 200 else '❌ bridge unhealthy')
+except Exception as e:
+    print('❌ bridge unreachable — Windows VM :5050 (docs/DEPLOY.md step 5):', e)"
 
 echo ""
-echo "Setup done. Next: verify with '$PYTHON scripts/verify_chain.py'"
-echo "and one manual cycle: 'bash scripts/hermes_cron.sh'"
+echo "Setup done. Next:"
+echo "  systemctl --user list-units 'hermes-*'        # daemon + bots"
+echo "  systemctl --user list-timers 'hermes-*'       # health, heartbeat, logrotate"
+echo "  $PYTHON scripts/heartbeat.py                  # one honest health line"
+echo "  .venv/bin/python hermes_master.py             # manual cycle (stops the daemon first)"

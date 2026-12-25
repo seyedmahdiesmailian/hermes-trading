@@ -6,6 +6,15 @@ After=network-online.target
 [Service]
 WorkingDirectory=/home/ai/.hermes/hermes-agent
 EnvironmentFile=%h/.hermes/.env
+# C3 (باز): بایندینگ روی 0.0.0.0:9119 **عمداً** تغییر نکرد.
+# شاهد دسترسی LAN: docs/HERMES_FULL_SYSTEM_ARCHITECTURE.md:83 این را
+# «FastAPI LAN dashboard at http://<lan-ip>:9119 (Basic Auth)» توصیف می‌کند و
+# ~/.hermes/logs/dashboard-auth.log ورود واقعی کلاینت‌های غیرلوکال دارد
+# (192.168.10.61 در سپتامبر، 10.81.234.4/.5 در ۱۱–۱۲ نوامبر ۲۰۲۶).
+# بستن به 127.0.0.1 دسترسی خود کاربر از گوشی/ویندوز را قطع می‌کند، پس تصمیمش
+# با کاربر است. برای بستن، همین خط را عوض کنید:
+#   ExecStart=... dashboard --host 127.0.0.1 --port 9119 --no-open --skip-build
+# جایگزین امن‌تر (بدون از دست دادن LAN): محدود کردن پورت به ساب‌نت در فایروال.
 ExecStart=/home/ai/.hermes/hermes-agent/venv/bin/python -m hermes_cli.main dashboard --host 0.0.0.0 --port 9119 --no-open --skip-build
 Restart=always
 RestartSec=10
