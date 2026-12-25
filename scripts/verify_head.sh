@@ -26,6 +26,9 @@ UNITT_RC=$?
 T1=$(date +%s)
 DURATION=$((T1 - T0))
 NOW_ISO=$(date -u +%FT%TZ)
+# the stamp used to carry a hardcoded test count — count what actually ran
+TESTS=$(printf '%s\n' "$TEST_OUT" | grep -oE '[0-9]+ passed' | tail -1 | grep -oE '[0-9]+')
+[ -n "$TESTS" ] || TESTS=0
 
 if [ $PYTEST_RC -eq 0 ] && [ $UNITT_RC -eq 0 ]; then
     VERDICT="OK"
@@ -36,7 +39,7 @@ if [ $PYTEST_RC -eq 0 ] && [ $UNITT_RC -eq 0 ]; then
   "ref": "HEAD",
   "verdict": "OK",
   "at": "$NOW_ISO",
-  "tests": 41,
+  "tests": $TESTS,
   "seconds": $DURATION,
   "note": "full test suite green"
 }

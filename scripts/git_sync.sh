@@ -9,7 +9,10 @@
 # the breakage, and a restore-from-remote would have restored a dead tree.
 # Since b50, scripts/verify_head.sh runs the FULL suite inside HEAD and
 # stamps data/ops/head_verified.json; this script asks that stamp before
-# every push (engines/head_verify.py push-gate).
+# every push (scripts/head_gate.py). That gate command pointed at
+# engines/head_verify.py after engines/ was deleted, so it exited 2 on every
+# tick and the fail-open branch pushed anyway — the gate is only a gate while
+# the file it names exists (tests/test_head_gate.py pins that).
 #
 # Fail-open by design on a MISSING or STALE (>1h) stamp: a dead verifier
 # must not freeze pushes forever — backups depend on this cron. But a FRESH
@@ -24,6 +27,11 @@ set -u
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(dirname "$SCRIPT_DIR")"
 cd "$REPO_ROOT" || exit 1
+
+# b45 gate: the interpreter that owns the venv (the repo's own python), so the
+# gate cannot fail on a system python missing a dependency.
+PY="$REPO_ROOT/.venv/bin/python3"
+[ -x "$PY" ] || PY="python3"
 
 # b61: GIT_TOKEN_FILE is a documented .env.example key that NOTHING read —
 # git_sync hardcoded `cat .git_token`, so a fresh server was handed a knob
@@ -61,7 +69,7 @@ if [ "$AHEAD" = "0" ]; then
   exit 0
 fi
 
-GATE=$(timeout 30 python3 engines/head_verify.py push-gate 2>/dev/null)
+GATE=$(timeout 30 "$PY" scripts/head_gate.py 2>/dev/null)
 GATE_RC=$?
 case "$GATE_RC" in
   0) : ;;                              # push allowed (reason in $GATE)
