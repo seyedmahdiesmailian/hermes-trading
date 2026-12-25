@@ -19,6 +19,15 @@ from core.params import Gates, PositionCfg
 
 class TestTradingCore(unittest.TestCase):
     def setUp(self):
+        # ساعت گیت‌ها قفل می‌شود تا نتیجه به روز/ساعت اجرای تست وابسته نباشد:
+        # `unittest discover` فیکسچرهای conftest را اجرا نمی‌کند و بدون این،
+        # گیت friday_cutoff هر جمعه بعد از ۱۹:۳۰ UTC این تست‌ها را می‌انداخت.
+        import core.gates as _gates_mod
+        from conftest import _FrozenGateClock, GATE_TEST_CLOCK_TS
+
+        self._gates_time_backup = _gates_mod.time
+        _gates_mod.time = _FrozenGateClock(GATE_TEST_CLOCK_TS)
+
         self.gates_cfg = Gates(
             max_open_positions=1,
             max_daily_trades=5,
@@ -49,6 +58,11 @@ class TestTradingCore(unittest.TestCase):
             source="analysis",
             rr=2.0,
         )
+
+    def tearDown(self):
+        import core.gates as _gates_mod
+
+        _gates_mod.time = self._gates_time_backup
 
     def test_b210_net_profit_includes_swap_and_commission(self):
         """b210: Deal profit must be net of swap and commission."""
