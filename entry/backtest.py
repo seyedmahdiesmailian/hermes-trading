@@ -1,18 +1,20 @@
-""" entry/backtest — شبیه‌ساز دقیق مسیر زنده هرمس
+""" entry/backtest — همان کدِ تصمیمِ دیمن زنده، روی دادهٔ تاریخی (B1)
 
-روش کار: هر کندل M15 = یک گام زمانی در ۵ دقیقه واقعی.
-در هر گام:
-  1. سیگنال‌های رسیده‌ تا آن لحظه را برای پردازش آماده کن
-  2. اگر پوزیشن باز داریم → ExitManager (همان کد دیمن زنده)
-  3. اگر پوزیشن باز نداریم → موتور تحلیل + دروازه → ورود
+پیش از B1 این فایل «پیاده‌سازی دوم» استراتژی بود: انتخاب پلن، برخورد SL/TP و
+شرط‌های خروج راindependent بازنویسی می‌کرد؛ پس عدد بک‌تست قابل ردیابی به کاری
+که دیمن می‌کند نبود.
 
-تقاطع دقیق با دیمن:
-  - Engine.analyze / plan_from_signal     ← همان
-  - GatesEngine.evaluate                  ← همان
-  - ExitManager.manage                    ← همان (core/exits.py)
-  - config.yaml                           ← همان (هیچ عدد literally نمی‌آید)
+از B1 به بعد:
+  - انتخاب پلن ورود: `core.decide.decide_entry`  ← عیناً همان تابع دیمن
+  - خروج: `core.exits` — `ExitManager.manage` + سه قاعدهٔ خالص
+    (`simulate_sl_tp_hit`, `friday_close_due`, `news_riskfree_sl`)
+  - آستانه‌ها: `core/params.py` (`ENGINE_CFG` / `cfg`) ← هیچ عددی این‌جا نیست
+  - تحلیل: `core.engine.Engine` ← همان
 
-خروجی: JSON با تمام تریدها + آمار کلی.
+تفاوت تنها در «داده» است: دیمن کندل/تیک را از بریج می‌گیرد، بک‌تستر از آرایهٔ
+کندل‌های تاریخی می‌سازد (اسپرد ثابت شبیه‌سازی‌شده، سفارش با قیمت بازار).
+
+خروجی: JSON با تمام تریدها + آمار کلی (کلیدها بی‌تغییر).
 """
 from __future__ import annotations
 
@@ -20,13 +22,18 @@ import argparse
 import json
 import logging
 import sys
-import time
-from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from dataclasses import dataclass, field, replace
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from core.decide import (
+    DECIDED_BY_NONE,
+    HTF_REQUEST_CANDLES,
+    decide_entry,
+    signal_timestamp,
+)
 from core.engine import Engine
 from core.entities import (
     AccountState,
@@ -40,11 +47,39 @@ from core.entities import (
     Tick,
     Trade,
 )
-from core.exits import ExitManager
+from core.exits import (
+    ExitManager,
+    friday_close_due,
+    news_riskfree_sl,
+    simulate_sl_tp_hit,
+)
 from core.gates import GatesEngine
-from core.params import DEFAULT_CONFIG_PATH, load_config
+from core.params import (
+    DEFAULT_CONFIG_PATH,
+    DEFAULT_FRIDAY_WEEKEND_CLOSE_UTC,
+    DEFAULT_NEWS_RISKFREE_BUFFER_POINTS,
+    load_config,
+)
 
 log = logging.getLogger("backtest")
+
+
+def position_close_params(cfg) -> tuple[float, float]:
+    """(friday_close_utc, news_riskfree_buffer_points) از config.position.
+
+    ⚠️ باگ باز در core/params.py (خارج از مالکیت این تغییر): `PositionCfg` این دو
+    فیلد را ندارد، در حالی که `entry/hermes.py::_exit_loop` آن‌ها را می‌خواند
+    (`self.cfg.position.friday_close_utc`) → AttributeError روی اولین پوزیشن باز.
+    این‌جا به همان ثابت‌های `core/params.py` (نه literal) fallback می‌کنیم که
+    مقدارشان با config.yaml یکی است (۲۰.۲۵ و ۰.۲۰).
+    """
+    friday_cut = getattr(cfg.position, "friday_close_utc", None)
+    if friday_cut is None:
+        friday_cut = DEFAULT_FRIDAY_WEEKEND_CLOSE_UTC
+    news_buffer = getattr(cfg.position, "news_riskfree_buffer_points", None)
+    if news_buffer is None:
+        news_buffer = DEFAULT_NEWS_RISKFREE_BUFFER_POINTS
+    return float(friday_cut), float(news_buffer)
 
 
 # ════════════════════ state شبیه‌ساز ════════════════════
@@ -90,18 +125,54 @@ class OpenTrade:
         )
 
 
-def _aggregate_h1_candles(m15_candles: list[Candle]) -> list[Candle]:
-    """تلفیق کندل‌های M15 به کندل‌های H1 برای تحلیل تایم‌فریم بالاتر در بک‌تست."""
+@dataclass
+class BarInputs:
+    """همهٔ «دادهٔ» یک کندل — همان چیزی که دیمن از بریج می‌گیرد."""
+    index: int
+    now_ts: float
+    window: list[Candle]
+    tick: Tick
+    h1_candles: list[Candle]
+    h4_candles: list[Candle]
+    view: object   # MarketView
+
+
+@dataclass
+class DecisionRecord:
+    """تصمیم ورودِ یک کندل — برای اثبات برابری با دیمن (tests/test_backtest_parity.py)."""
+    index: int
+    now_ts: float
+    decided_by: str = DECIDED_BY_NONE
+    plan_id: str = ""
+    side: str = ""
+    entry: float = 0.0
+    sl: float = 0.0
+    tp: float = 0.0
+    source: str = ""
+    logs: list[str] = field(default_factory=list)
+    positions_count: int = 0
+    last_loss_ts: float = 0.0
+    # ورودی‌های تصمیم — برای مقایسهٔ ورودی‌به‌ورودی با مسیر دیمن
+    watchlist_in: list = field(default_factory=list)
+    pending_in: list = field(default_factory=list)
+
+
+def _aggregate_candles(m15_candles: list[Candle], seconds: int) -> list[Candle]:
+    """تلفیق کندل‌های M15 به کندل تایم‌فریم بالاتر (H1=3600، H4=14400).
+
+    جایگزینِ دادهٔ تایم‌فریم بالای بریج در بک‌تست است؛ موتور و تابع تصمیم
+    فرقی بین «کندل از بریج» و «کندل تلفیق‌شده در حافظه» نمی‌بینند.
+    """
     if not m15_candles:
         return []
-    h1_groups: dict[int, list[Candle]] = {}
+    groups: dict[int, list[Candle]] = {}
     for c in m15_candles:
-        h_ts = c.time - (c.time % 3600)
-        h1_groups.setdefault(h_ts, []).append(c)
+        h_ts = c.time - (c.time % seconds)
+        groups.setdefault(h_ts, []).append(c)
 
     out: list[Candle] = []
-    for h_ts in sorted(h1_groups.keys()):
-        group = h1_groups[h_ts]
+    for h_ts in sorted(groups.keys()):
+        group = groups[h_ts]
         out.append(Candle(
             time=h_ts,
             open=group[0].open,
@@ -113,13 +184,42 @@ def _aggregate_h1_candles(m15_candles: list[Candle]) -> list[Candle]:
     return out
 
 
+def _aggregate_h1_candles(m15_candles: list[Candle]) -> list[Candle]:
+    """تلفیق کندل‌های M15 به کندل‌های H1 برای تحلیل تایم‌فریم بالاتر در بک‌تست."""
+    return _aggregate_candles(m15_candles, 3600)
+
+
+def _aggregate_h4_candles(m15_candles: list[Candle]) -> list[Candle]:
+    """تلفیق کندل‌های M15 به کندل‌های H4 (دیمن این‌ها را از بریج می‌گیرد)."""
+    return _aggregate_candles(m15_candles, 14400)
+
+
+def htf_tail(candles: list[Candle], i: int, seconds: int, count: int) -> list[Candle]:
+    """آخرین `count` کندل تایم‌فریم بالاتر تا کندل i.
+
+    همتای `mt5.get_candles(symbol, "H1"/"H4", count)` در دیمن زنده: دیمن ۱۰۰ کندل
+    H1 و ۵۰ کندل H4 می‌گیرد (`core/decide.py::HTF_REQUEST_CANDLES`)، پس بک‌تستر
+    هم همان تعداد کندل کامل تلفیق‌شده می‌سازد — وگرنه تابع تصمیم در دو مسیر
+    ورودی متفاوت می‌بیند.
+    """
+    cur_ts = candles[i].time
+    start_ts = (cur_ts // seconds - (count - 1)) * seconds
+    j = i
+    while j > 0 and candles[j - 1].time >= start_ts:
+        j -= 1
+    return _aggregate_candles(candles[j:i + 1], seconds)
+
+
 # ════════════════════ بک‌تستر ════════════════════
 
 class Backtester:
-    """شبیه‌ساز دقیق مسیر زنده هرمس — برای ارزیابی استراتژی."""
+    """داده‌محور: کندل‌های تاریخی را از همان «تابع تصمیم» دیمن عبور می‌دهد."""
 
-    # زمان حیات یک سفارش limit در صف ورود (ثانیه) — ۲۴ ساعت
-    ENTRY_WAIT_S = 24 * 3600
+    # اسپرد شبیه‌سازی‌شده (دلار بر اونس) — دیمن آن را از تیک بریج می‌خواند.
+    # این عدد «آستانهٔ استراتژی» نیست؛ پارامتر مدل داده است.
+    SPREAD_POINTS = 0.11
+    # کمیسیون رفت‌وبرگشت بروکر برای هر لات — مدل هزینه، نه آستانه.
+    COMMISSION_PER_LOT = 7.0
 
     def __init__(self, config_path: Path | None = None):
         self.cfg = load_config(config_path or DEFAULT_CONFIG_PATH, bridge_token="")
@@ -141,8 +241,14 @@ class Backtester:
         )
         self._entry_idx = 0  # جدیدترین اندیس سیگنال پردازش‌شده
         self._last_exit_ts = 0.0  # زمان آخرین خروج — cooldown ورود
-        self._last_loss_ts = 0.0  # زمان آخرین ضرر — قفل استراحت ۴۵ دقیقه‌ای (circuit breaker)
-        COOLDOWN_S = 4 * 3600   # ۴ ساعت بعد از هر خروج، ورود ممنوع
+        self._last_loss_ts = 0.0  # زمان آخرین ضرر — قفل استراحت (circuit breaker)
+
+        # بافر سیگنال‌های کانال (معادل self._pending_signals دیمن)
+        self._pending: list[Signal] = []
+        # واچ‌لیست شبیه‌ساز (معادل جدول watchlist در دفتر کل)
+        self._watchlist: list[dict] = []
+        # گزارش تصمیم هر کندل (برای تست برابری با دیمن)
+        self.decisions: list[DecisionRecord] = []
 
         def _on_sim_close(ts: float) -> None:
             self._last_exit_ts = ts
@@ -151,201 +257,253 @@ class Backtester:
 
     # ── پیش‌پردازش state ═══════════════════════════════
 
-    def run(self, bars: list[dict], signals: list[Signal]) -> dict:
+    def bar_inputs(self, candles: list[Candle], i: int,
+                   news_windows: list[tuple[float, float]] | None = None) -> BarInputs:
+        """ساخت «دادهٔ» کندل i — معادل چیزی که دیمن از بریج می‌گیرد.
+
+        پنجرهٔ تحلیل = `cfg.analysis.candle_count` کندل (همان تعدادی که دیمن
+        درخواست می‌کند)، تیک شبیه‌سازی‌شده با اسپرد ثابت، و H1/H4 تلفیق‌شده از
+        همان کندل‌ها. تابع تصمیم تفاوتی بین این داده و دادهٔ بریج نمی‌بیند.
+        """
+        cur = candles[i]
+        now_ts = float(cur.time)
+        n_window = int(self.cfg.analysis.candle_count)
+        htf = list(self.cfg.analysis.higher_timeframes or [])
+        window = candles[max(0, i + 1 - n_window):i + 1]
+        tick = Tick(
+            symbol=self.cfg.symbol,
+            bid=cur.close - self.SPREAD_POINTS / 2,
+            ask=cur.close + self.SPREAD_POINTS / 2,
+            time=cur.time,
+        )
+        h1_candles = (
+            htf_tail(candles, i, 3600, int(HTF_REQUEST_CANDLES["H1"]))
+            if "H1" in htf else []
+        )
+        h4_candles = (
+            htf_tail(candles, i, 14400, int(HTF_REQUEST_CANDLES["H4"]))
+            if "H4" in htf else []
+        )
+        view = self.eng.analyze(
+            window, tick, h1_candles=h1_candles, h4_candles=h4_candles,
+            check_news=False,
+        )
+        if news_windows and self._news_active(now_ts, news_windows):
+            view = replace(view, news_blackout=True, news_reason="pit_news_window")
+        return BarInputs(
+            index=i, now_ts=now_ts, window=window, tick=tick,
+            h1_candles=h1_candles, h4_candles=h4_candles, view=view,
+        )
+
+    def run(self, bars: list[dict], signals: list[Signal],
+            news_windows: list[tuple[float, float]] | None = None) -> dict:
         """اجرای کامل شبیه‌ساز.
 
-        bars:    لیست کندل‌های خام ({time, open, high, low, close, tick_volume})
-        signals: سیگنال‌ها مرتب‌شده بر اساس timestamp
+        bars:         لیست کندل‌های خام ({time, open, high, low, close, tick_volume})
+        signals:      سیگنال‌ها مرتب‌شده بر اساس timestamp
+        news_windows: بازه‌های بلک‌اوت خبر [(start_ts, end_ts)] — دیمن این را از
+                      تقویم اقتصادی می‌گیرد. رفتار بلک‌اوت (وتوی ورود، واچ‌لیست
+                      نکردن، ریسک‌فری کردن پوزیشن) همان رفتار زنده است.
+
+        برای هر کندل، دقیقاً همان ترتیب دیمن اجرا می‌شود:
+          ۱. `_exit_loop` (SL/TP، جمعه، اخبار، ExitManager)
+          ۲. `_entry_loop` → `core.decide.decide_entry` → دروازه → سفارش بازار
         """
         log.info("backtest شروع شد: %d bars, %d signals", len(bars), len(signals))
         candles = self._to_candles(bars)
-        spread_fixed = 0.11  # اسپرد ثابت برای سادگی (مرحله بعد: از داده واقعی)
-
-        n_processed_signals = 0
-        n_entry_cycles = 0
-        entry_queue: list[Signal] = []   # صف ورود: سیگنال‌هایی که منتظر رسیدن بازار به entry هستند
+        news_windows = list(news_windows or [])
 
         for i in range(60, len(candles)):
             cur = candles[i]
-            now_ts = float(cur.time)
-            past = candles[max(0, i - 200):i + 1]
-            if len(past) < 60:
+            if len(candles[:i + 1]) < 60:
                 continue
 
-            tick = Tick(symbol=self.cfg.symbol, bid=cur.close - spread_fixed / 2,
-                        ask=cur.close + spread_fixed / 2, time=cur.time)
+            # دادهٔ این کندل (همان چیزی که دیمن از بریج می‌گیرد)
+            ctx = self.bar_inputs(candles, i, news_windows)
+            now_ts = ctx.now_ts
+            tick = ctx.tick
+            view = ctx.view
+            window = ctx.window
 
-            # ── ۱) خروج پوزیشن باز ──
+            # ── ۱) خروج (دیمن: _exit_loop اول از همه اجرا می‌شود) ──
             if self._open is not None:
-                closed = self._process_exit(candles, i, now_ts)
-                if closed:
+                self._process_exit(candles, i, now_ts, view=view)
+
+            # ── ۲) ورود — همان تابع تصمیم زنده ──
+            for s in signals:
+                if s.signal_id in self._processed:
                     continue
-
-            # ── ۲) ورود — فقط اگر پوزیشن باز نداریم ──
-            # معادل دقیق _entry_loop دیمن: پوزیشن باز → return
-            if self._open is not None:
-                continue
-
-            # سیگنال‌های رسیده تا این کندل → صف ورود
-            ready = [s for s in signals
-                     if self._signal_ts(s) <= now_ts
-                     and s.signal_id not in self._processed]
-            for s in ready:
+                sig_ts = signal_timestamp(s)
+                if sig_ts is not None and sig_ts > now_ts:
+                    continue  # هنوز منتشر نشده
                 self._processed.add(s.signal_id)
-                entry_queue.append(s)
-                n_processed_signals += 1
+                if s.is_valid:  # همان شرط دیمن (entry/hermes.py::_entry_loop)
+                    self._pending.append(s)
 
-            # صف ورود: حذف سیگنال‌های منقضی‌شده یا باطل‌شده (لمس SL یا تارگت قبل از تاچ قیمت ورود — انطباق با دیمن زنده)
-            valid_queue = []
-            for s in entry_queue:
-                if now_ts - self._signal_ts(s) >= self.ENTRY_WAIT_S:
-                    continue
-                # اگر در همین کندل قیمت ورود لمس شود، تقدم با ورود است
-                touched_entry = cur.low <= s.entry <= cur.high
-                if not touched_entry:
-                    is_buy = s.side == Side.BUY
-                    target_hit = (is_buy and s.tp > 0 and cur.high >= s.tp) or \
-                                 (not is_buy and s.tp > 0 and cur.low <= s.tp)
-                    sl_hit = (is_buy and s.sl > 0 and cur.low <= s.sl) or \
-                             (not is_buy and s.sl > 0 and cur.high >= s.sl)
-                    if target_hit:
-                        self.denied.append({
-                            "signal": s.signal_id, "reason": "target_reached_before_entry",
-                            "timestamp": datetime.fromtimestamp(now_ts, timezone.utc).isoformat(),
-                        })
-                        continue
-                    if sl_hit:
-                        self.denied.append({
-                            "signal": s.signal_id, "reason": "invalidated_sl_hit_before_entry",
-                            "timestamp": datetime.fromtimestamp(now_ts, timezone.utc).isoformat(),
-                        })
-                        continue
-                valid_queue.append(s)
-            entry_queue = valid_queue
+            self._wl_prune(now_ts)
+            positions = (
+                [self._open.to_broker_position(cur.close)] if self._open else []
+            )
+            bar_logs: list[str] = []
+            active_wl = self._wl_active()
+            decision = decide_entry(
+                eng=self.eng,
+                view=view,
+                candles=window,
+                tick=tick,
+                pending_signals=self._pending,
+                active_watchlist=active_wl,
+                positions=positions,
+                cfg=self.cfg,
+                now_ts=now_ts,
+                h1_candles=ctx.h1_candles,
+                h4_candles=ctx.h4_candles,
+                last_loss_ts=self._last_loss_ts,
+                log_sink=lambda fmt, args: bar_logs.append(fmt % args),
+            )
+            expectations = DecisionRecord(
+                index=i, now_ts=now_ts, logs=bar_logs,
+                positions_count=len(positions),
+                last_loss_ts=self._last_loss_ts,
+                watchlist_in=sorted((it["item_id"], it["status"]) for it in active_wl),
+                pending_in=[s.signal_id for s in self._pending],
+            )
+            self._apply_decision_effects(decision, now_ts, expectations)
+            self.decisions.append(expectations)
 
-            # پوزیشن باز داریم → ورود ممنوع (معادل _entry_loop دیمن)
-            if self._open is not None:
+            plan = decision.plan
+            if plan is None:
                 continue
 
-            # ── ۲) اولویت اول: سیگنال‌های کانال (fulfillment: بازار باید به entry رسیده باشد) ──
-            signal_executed = False
-            if entry_queue:
-                touched = [s for s in entry_queue
-                           if cur.low <= s.entry <= cur.high]
-                if touched:
-                    sig = touched[0]
-                    entry_queue.remove(sig)
-                    view = self.eng.analyze(past, tick, check_news=False)
-                    plan = self.eng.plan_from_signal(sig, view, self.cfg.analysis.timeframe)
-                    if plan is None:
-                        self.denied.append({
-                            "signal": sig.signal_id, "reason": "trend_filter",
-                            "timestamp": datetime.fromtimestamp(now_ts, timezone.utc).isoformat(),
-                        })
-                    else:
-                        account = AccountState(
-                            balance=self.state.balance, equity=self.state.equity,
-                            margin=0.0, margin_free=self.state.equity,
-                        )
-                        trades_today = self._trades_today(now_ts)
-                        today_pnl = self._pnl_today(now_ts)
-
-                        outcome = self.gates.evaluate(
-                            plan, account, [], trades_today, today_pnl,
-                            atr=view.atr, spread=view.spread,
-                            last_loss_ts=self._last_loss_ts,
-                            now_ts=now_ts,
-                            consecutive_losses=self._consecutive_losses_today(now_ts),
-                        )
-                        n_entry_cycles += 1
-
-                        if not outcome.allowed:
-                            self.denied.append({
-                                "signal": sig.signal_id, "reason": "guard",
-                                "verdict": outcome.reasons,
-                                "timestamp": datetime.fromtimestamp(now_ts, timezone.utc).isoformat(),
-                            })
-                        else:
-                            # ── ۳) باز کردن پوزیشن — در entry سیگنال (limit-fill) ──
-                            self._open = OpenTrade(
-                                ticket=self._ticket_seq, symbol=plan.symbol, side=plan.side,
-                                volume=outcome.volume, open_price=plan.entry_price,
-                                sl=plan.stop_loss, tp=plan.take_profit,
-                                open_time=now_ts, plan_id=plan.plan_id, entry_rr=plan.rr,
-                                initial_sl=plan.stop_loss,
-                                grade=plan.grade,
-                                source=plan.source,
-                            )
-                            self._ticket_seq += 1
-                            n_processed_signals += 1
-                            signal_executed = True
-                            log.info("OPEN  #%d %s vol=%.2f entry=%.2f sl=%.2f tp=%.2f rr=%.2f",
-                                     self._open.ticket, self._open.side.value, self._open.volume,
-                                     self._open.open_price, self._open.sl, self._open.tp, plan.rr)
-                            continue
-
-            # ── ۲‌ب) مسیر تحلیل خودکار — عدم توقف در غیاب لمس سیگنال (انطباق با دیمن زنده) ──
-            if not signal_executed and self._open is None:
-                # سشن معاملاتی برای تحلیل خودکار — انطباق با دیمن زنده (session_hours)
-                h_utc = datetime.fromtimestamp(now_ts, timezone.utc).hour
-                h0, h1 = self.cfg.analysis.session_hours
-                if not (h0 <= h_utc < h1):
-                    continue
-
-                view = self.eng.analyze(past, tick, check_news=False)
-                h1_candles = _aggregate_h1_candles(candles[max(0, i - 600):i + 1])
-                # ۱) اولویت نخست: ستاپ سازمانی هوشمند SMC/ICT (گرید A+)
-                plan = self.eng.plan_from_smc(candles[:i+1], view, h1_candles=h1_candles, timeframe=self.cfg.analysis.timeframe, enable_judas=False)
-                # ۲) اولویت دوم: ستاپ تاییدشده روند EMA (فقط در روندهای استثنایی و پرقدرت)
-                if plan is None and view.is_trending and view.trend_strength >= 0.70:
-                    plan = self.eng.plan_from_analysis(candles[:i+1], view,
-                                                       self.cfg.analysis.timeframe,
-                                                       h1_candles=h1_candles)
-                if plan is None:
-                    continue
-                account = AccountState(
-                    balance=self.state.balance, equity=self.state.equity,
-                    margin=0.0, margin_free=self.state.equity,
-                )
-                trades_today = self._trades_today(now_ts)
-                today_pnl = self._pnl_today(now_ts)
-                outcome = self.gates.evaluate(
-                    plan, account, [], trades_today, today_pnl,
-                    atr=view.atr, spread=view.spread,
-                    last_loss_ts=self._last_loss_ts,
-                    now_ts=now_ts,
-                    consecutive_losses=self._consecutive_losses_today(now_ts),
-                )
-                if not outcome.allowed:
-                    self.denied.append({
-                        "signal": plan.plan_id, "reason": "guard",
-                        "verdict": outcome.reasons,
-                        "timestamp": datetime.fromtimestamp(now_ts, timezone.utc).isoformat(),
-                    })
-                    continue
-                # باز کردن پوزیشن در قیمت بازار (تحلیل همون لحظه معتبر است)
-                fill = cur.close
-                self._open = OpenTrade(
-                    ticket=self._ticket_seq, symbol=plan.symbol, side=plan.side,
-                    volume=outcome.volume, open_price=fill,
-                    sl=plan.stop_loss, tp=plan.take_profit,
-                    open_time=now_ts, plan_id=plan.plan_id, entry_rr=plan.rr,
-                    initial_sl=plan.stop_loss,
-                    grade=plan.grade,
-                    source=plan.source,
-                )
-                self._ticket_seq += 1
-                log.info("OPEN-AUTO #%d %s vol=%.2f entry=%.2f sl=%.2f atr=%.2f",
-                         self._open.ticket, self._open.side.value, self._open.volume,
-                         fill, plan.stop_loss, view.atr)
+            # ── ۳) دروازهٔ ریسک (fail-closed) — همان GatesEngine زنده ──
+            account = AccountState(
+                balance=self.state.balance, equity=self.state.equity,
+                margin=0.0, margin_free=self.state.equity,
+            )
+            trades_today = self._trades_today(now_ts)
+            today_pnl = self._pnl_today(now_ts)
+            outcome = self.gates.evaluate(
+                plan, account, positions, trades_today, today_pnl,
+                atr=view.atr, spread=view.spread,
+                last_loss_ts=self._last_loss_ts,
+                now_ts=now_ts,
+                weekly_pnl=self._weekly_pnl(now_ts),
+                consecutive_losses=self._consecutive_losses_today(now_ts),
+            )
+            if not outcome.allowed:
+                self.denied.append({
+                    "signal": plan.plan_id, "reason": "guard",
+                    "verdict": outcome.reasons,
+                    "timestamp": datetime.fromtimestamp(now_ts, timezone.utc).isoformat(),
+                })
                 continue
+
+            # ── ۴) اجرا — سفارش بازار در بهترین تیک (خرید: ask، فروش: bid) ──
+            fill = tick.ask if plan.side == Side.BUY else tick.bid
+            self._open = OpenTrade(
+                ticket=self._ticket_seq, symbol=plan.symbol, side=plan.side,
+                volume=outcome.volume, open_price=fill,
+                sl=plan.stop_loss, tp=plan.take_profit,
+                open_time=now_ts, plan_id=plan.plan_id, entry_rr=plan.rr,
+                initial_sl=plan.stop_loss,
+                grade=plan.grade,
+                source=plan.source,
+            )
+            self.exits.register_initial_sl(self._ticket_seq, plan.stop_loss)
+            self._ticket_seq += 1
+            if decision.executed_watchlist_item is not None:
+                self._wl_update(decision.executed_watchlist_item["item_id"], "executed")
+            log.info(
+                "OPEN  #%d %s vol=%.2f entry=%.2f sl=%.2f tp=%.2f rr=%.2f [%s/%s]",
+                self._open.ticket, self._open.side.value, self._open.volume,
+                self._open.open_price, self._open.sl, self._open.tp, plan.rr,
+                decision.decided_by, plan.source,
+            )
 
         return self._summary()
 
+    def _apply_decision_effects(self, decision, now_ts: float,
+                                record: DecisionRecord) -> None:
+        """اعمال اثرات جانبی تصمیم (همان کارهایی که دیمن روی لجر انجام می‌دهد)."""
+        self._pending = list(decision.pending_signals)
+        sig_outcome = decision.signal_outcome
+        if sig_outcome is not None:
+            if sig_outcome.signal in self._pending:
+                self._pending.remove(sig_outcome.signal)
+            if sig_outcome.decision == "WATCHLIST" and sig_outcome.watchlist_item:
+                self._wl_add(sig_outcome.watchlist_item)
+            elif sig_outcome.decision == "REJECT":
+                self.denied.append({
+                    "signal": sig_outcome.signal.signal_id,
+                    "reason": "signal_rejected",
+                    "detail": sig_outcome.reject_reason,
+                    "timestamp": datetime.fromtimestamp(now_ts, timezone.utc).isoformat(),
+                })
+        for upd in decision.watchlist_updates:
+            self._wl_update(upd["item_id"], upd["status"])
+        if decision.proactive_watchlist_item is not None:
+            item_id = decision.proactive_watchlist_item["item_id"]
+            if self._wl_get(item_id) is None:
+                self._wl_add(decision.proactive_watchlist_item)
+
+        plan = decision.plan
+        if plan is not None:
+            record.decided_by = decision.decided_by
+            record.plan_id = plan.plan_id
+            record.side = plan.side.value
+            record.entry = plan.entry_price
+            record.sl = plan.stop_loss
+            record.tp = plan.take_profit
+            record.source = plan.source
+
+    # ── واچ‌لیست شبیه‌ساز (معادل ledger) ══════════════════════
+
+    def _wl_prune(self, now_ts: float) -> None:
+        for item in self._watchlist:
+            if item.get("status") == "waiting" and float(item.get("expires_at", 0.0)) <= now_ts:
+                item["status"] = "expired"
+
+    def _wl_active(self) -> list[dict]:
+        active = [it for it in self._watchlist if it.get("status") == "waiting"]
+        active.sort(key=lambda it: float(it.get("added_at", 0.0)))
+        return active
+
+    def _wl_get(self, item_id: str) -> dict | None:
+        for it in self._watchlist:
+            if it.get("item_id") == item_id:
+                return it
+        return None
+
+    def _wl_add(self, item: dict) -> None:
+        existing = self._wl_get(item["item_id"])
+        if existing is not None:
+            existing.update(item)
+        else:
+            self._watchlist.append(dict(item))
+
+    def _wl_update(self, item_id: str, status: str) -> None:
+        it = self._wl_get(item_id)
+        if it is not None:
+            it["status"] = status
+
+    @staticmethod
+    def _news_active(now_ts: float, news_windows: list[tuple[float, float]]) -> bool:
+        return any(float(a) <= now_ts <= float(b) for a, b in news_windows)
+
     # ── خروج ══════════════════════════════════
 
-    def _process_exit(self, candles: list[Candle], i: int, now_ts: float) -> bool:
-        """پردازش خروج پوزیشن باز — برخورد SL/TP توسط کندل + ExitManager."""
+    def _process_exit(self, candles: list[Candle], i: int, now_ts: float,
+                      view=None) -> bool:
+        """پردازش خروج پوزیشن باز — همان ترتیب `_exit_loop` دیمن.
+
+        ترتیب زنده (entry/hermes.py::_exit_loop):
+          ۱. قیمت لحظه‌ای = Bid برای خرید، Ask برای فروش
+          ۲. برخورد SL/TP (قاعدهٔ `simulate_sl_tp_hit`) — در LIVE بروکر، در
+             dry_run خود دیمن؛ در بک‌تست با سقف/کف کندل شبیه‌سازی می‌شود
+          ۳. جمعهٔ آخر هفته (`friday_close_due`) → TIME_EXIT
+          ۴. محافظت خبر (`news_riskfree_sl`) → انتقال استاپ، بدون بستن
+          ۵. `ExitManager.manage` (trailing / breakeven / partial / max_hold)
+        """
         ot = self._open
         if ot is None:
             return False
@@ -353,28 +511,58 @@ class Backtester:
         self._cur_candle_close = cur.close
         self._cur_candle_ts = now_ts
 
-        # ۱) برخورد SL / TP توسط قیمت کندل (سقف/کف کندل)
-        hit = self._check_sl_tp(cur)
-        if hit is None:
-            # ۲) ExitManager — time-exit / breakeven / trailing (همان کد دیمن)
-            pos = ot.to_broker_position(cur.close)
-            # ATR زنده برای مسیر trailing تحلیلی (پلن‌های بدون TP)
+        # قیمت مرجع خروج = بهترین تیک (Bid برای خرید، Ask برای فروش)
+        bid = cur.close - self.SPREAD_POINTS / 2
+        ask = cur.close + self.SPREAD_POINTS / 2
+        mark = bid if ot.side == Side.BUY else ask
+        pos = ot.to_broker_position(mark)
+
+        if view is None:
             past = candles[max(0, i - 200):i + 1]
-            tick = Tick(symbol=self.cfg.symbol, bid=cur.close, ask=cur.close,
-                        time=cur.time)
-            view = self.eng.analyze(past, tick, check_news=False)
+            t = Tick(symbol=self.cfg.symbol, bid=bid, ask=ask, time=cur.time)
+            view = self.eng.analyze(past, t, check_news=False)
+
+        exit_reason: ExitReason | None = None
+        exit_price: float = 0.0
+
+        # ۲) برخورد SL/TP
+        friday_close_utc, news_buffer_points = position_close_params(self.cfg)
+        hit = self._check_sl_tp(cur)
+        if hit is not None:
+            exit_reason, exit_price = hit
+        # ۳) بستن اجباری جمعهٔ آخر هفته
+        elif friday_close_due(now_ts, friday_close_utc):
+            log.info(
+                "خروج قبل از تعطیلی آخر هفته (Friday Weekend Close Protection): ticket=%d",
+                ot.ticket,
+            )
+            exit_reason, exit_price = ExitReason.TIME_EXIT, mark
+        else:
+            # ۴) محافظت اخبار داغ — استاپ به نقطهٔ ورود امن منتقل می‌شود
+            news_sl = news_riskfree_sl(
+                pos,
+                news_blocked=bool(getattr(view, "news_blackout", False)),
+                already_partialed=ot.ticket in self.exits._partial_executed,
+                buffer=news_buffer_points,
+            )
+            if news_sl is not None:
+                self._sim_modify(ot.ticket, news_sl)
+                log.info(
+                    "محافظت اخبار داغ: استاپ پوزیشن #%d به نقطه ورود امن منتقل شد (News Risk-Free)",
+                    ot.ticket,
+                )
+            # ۵) منطق خروج مشترک — همان کدی که دیمن اجرا می‌کند
             decision = self.exits.manage(pos, now_ts, atr=view.atr)
             if decision is not None:
                 exit_reason, exit_price = decision
-            else:
-                return False
-        else:
-            exit_reason, exit_price = hit
+
+        if exit_reason is None:
+            return False
 
         # ── ثبت ترید بسته‌شده ──
         direction = 1.0 if ot.side == Side.BUY else -1.0
         gross = direction * (exit_price - ot.open_price) * ot.volume * 100.0
-        comm = -7.0 * ot.volume
+        comm = -self.COMMISSION_PER_LOT * ot.volume
         pnl = round(gross + comm, 2)
         self.state.apply_pnl(pnl)
         if pnl < 0:
@@ -398,8 +586,7 @@ class Backtester:
             r_multiple=self._r_multiple(ot, exit_price),
         )
         self.trades.append(trade)
-        if ot is not None:
-            self.exits.cleanup_ticket(ot.ticket)
+        self.exits.cleanup_ticket(ot.ticket)
         self._open = None
         self._last_exit_ts = now_ts
         log.info("CLOSE #%d pnl=%+.2f reason=%s",
@@ -407,20 +594,21 @@ class Backtester:
         return True
 
     def _check_sl_tp(self, cur: Candle) -> tuple[ExitReason, float] | None:
-        """بررسی برخورد SL/TP با سقف/کف کندل جاری."""
+        """برخورد SL/TP در بازهٔ کندل — با «همان قاعدهٔ خالص» دیمن.
+
+        دیمن در dry_run قیمت لحظه‌ای را به `simulate_sl_tp_hit` می‌دهد و در LIVE
+        بروکر همین کار را با قیمت واقعی می‌کند. بک‌تستر همان تابع را روی
+        اکسترمم‌های کندل (کف و سقف، به ترتیب زمانی محتمل) صدا می‌زند؛ هیچ
+        مقایسهٔ SL/TP مستقلی این‌جا نیست. اولویت STOP_LOSS در خود تابع است.
+        """
         ot = self._open
         if ot is None:
             return None
-        if ot.side == Side.BUY:
-            if cur.low <= ot.sl:
-                return ExitReason.STOP_LOSS, ot.sl
-            if ot.tp > 0 and cur.high >= ot.tp:
-                return ExitReason.TAKE_PROFIT, ot.tp
-        else:
-            if ot.sl > 0 and cur.high >= ot.sl:
-                return ExitReason.STOP_LOSS, ot.sl
-            if ot.tp > 0 and cur.low <= ot.tp:
-                return ExitReason.TAKE_PROFIT, ot.tp
+        probes = (cur.low, cur.high) if ot.side == Side.BUY else (cur.high, cur.low)
+        for price in probes:
+            hit = simulate_sl_tp_hit(ot.to_broker_position(price))
+            if hit is not None:
+                return hit
         return None
 
     def _sim_modify(self, ticket: int, new_sl: float) -> None:
@@ -439,7 +627,7 @@ class Backtester:
         cur_price = self._cur_candle_close if self._cur_candle_close > 0 else ot.open_price
         direction = 1.0 if ot.side == Side.BUY else -1.0
         gross = direction * (cur_price - ot.open_price) * closed_vol * 100.0
-        comm = -7.0 * closed_vol
+        comm = -self.COMMISSION_PER_LOT * closed_vol
         pnl = round(gross + comm, 2)
         self.state.apply_pnl(pnl)
         trade = Trade(
@@ -473,13 +661,9 @@ class Backtester:
 
     @staticmethod
     def _signal_ts(s: Signal) -> float:
-        try:
-            dt = datetime.fromisoformat(s.timestamp[:19])
-            if dt.tzinfo is None:
-                dt = dt.replace(tzinfo=timezone.utc)
-            return dt.timestamp()
-        except ValueError:
-            return 0.0
+        """زمان سیگنال — همان پارسر دیمن (core/decide.py::signal_timestamp)."""
+        ts = signal_timestamp(s)
+        return 0.0 if ts is None else ts
 
     def _trades_today(self, now_ts: float) -> int:
         day = datetime.fromtimestamp(now_ts, timezone.utc).date()
@@ -490,6 +674,14 @@ class Backtester:
         day = datetime.fromtimestamp(now_ts, timezone.utc).date()
         return sum(t.pnl for t in self.trades
                    if datetime.fromtimestamp(t.closed_at, timezone.utc).date() == day)
+
+    def _weekly_pnl(self, now_ts: float) -> float:
+        """PnL هفتهٔ جاری از دوشنبه ۰۰:۰۰ UTC — همان تعریف دفتر کل زنده."""
+        dt = datetime.fromtimestamp(now_ts, timezone.utc)
+        start_of_week = dt.replace(hour=0, minute=0, second=0, microsecond=0)
+        start_of_week = start_of_week - timedelta(days=dt.weekday())
+        week_ts = start_of_week.timestamp()
+        return sum(t.pnl for t in self.trades if t.closed_at >= week_ts)
 
     def _consecutive_losses_today(self, now_ts: float) -> int:
         day = datetime.fromtimestamp(now_ts, timezone.utc).date()
@@ -586,7 +778,7 @@ def main() -> None:
         datefmt="%H:%M:%S",
     )
 
-    ap = argparse.ArgumentParser(description="بک‌تست هرمس — شبیه‌ساز مسیر زنده")
+    ap = argparse.ArgumentParser(description="بک‌تست هرمس — همان کد تصمیم دیمن زنده")
     ap.add_argument("--bars", default="data/bt_m15_fresh.json",
                     help="فایل JSON کندل‌ها")
     ap.add_argument("--signals", default="data/signals/signals_log.json",

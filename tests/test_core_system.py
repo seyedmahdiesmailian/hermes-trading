@@ -2178,10 +2178,21 @@ class TestWatchlistEngine:
         bars.append({"time": base_ts + 1800, "open": 2015.0, "high": 2015.0, "low": 2005.0, "close": 2010.0, "tick_volume": 100})
 
         res = bt.run(bars, [sig])
-        denied_reasons = [d.get("reason") for d in bt.denied if d.get("signal") == "sig-b247-tp-first"]
-        assert "target_reached_before_entry" in denied_reasons
+        # B1 (روز کاری): این تست قبلاً یک قاعدهٔ «فقط بک‌تستری» را pin می‌کرد
+        # (ابطال سیگنال در صورت لمس TP/SL قبل از ورود، دلیل
+        # `target_reached_before_entry`) که دیمن زنده هرگز نداشت. اندازه‌گیری با
+        # `_entry_loop` واقعی روی همین کندل‌ها نشان داد دیمن سیگنال را در کندل ۶۰
+        # اجرا می‌کند و بافر سیگنال فقط با پنجرهٔ اعتبار
+        # (`ENGINE_CFG.signal_valid_window_s = 1200s`) هرس می‌شود. پس بک‌تستر هم
+        # الان همان کار را می‌کند؛ برابری در
+        # tests/test_backtest_parity.py::test_b247_signal_rule_parity_* pin شده است.
+        assert "target_reached_before_entry" not in [
+            d.get("reason") for d in bt.denied
+        ]
         executed_sig_trades = [t for t in bt.trades if t.plan_id == "plan-sig-b247-tp-first"]
-        assert len(executed_sig_trades) == 0
+        assert len(executed_sig_trades) == 1, (
+            "بک‌تستر باید مثل دیمن زنده سیگنال را در کندل ۶۰ اجرا کند"
+        )
 
     def test_b248_fvg_consequent_encroachment_and_full_h1_ema(self):
         """b248: FVG retest enforces 50% Consequent Encroachment (midpoint) rejection, and uses full H1 candles."""

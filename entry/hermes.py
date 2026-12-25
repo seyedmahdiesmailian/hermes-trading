@@ -27,6 +27,7 @@ from adapters.notify import NotifyAdapter
 from adapters.signals import SignalsAdapter
 from adapters.watchdog import load_watchdog_from_env
 from core.db import Ledger
+from core.decide import HTF_REQUEST_CANDLES, decide_entry
 from core.engine import Engine
 from core.entities import (
     BrokerPosition,
@@ -56,6 +57,7 @@ from entry.journal import (
     journal_trade_id,
     measure_broker_offset,
     position_facts,
+    reconcile_untracked_closed_positions,
     r_multiple_from_prices,
     record_pending_journal as _journal_pending_record,
     write_journal_row,
@@ -236,6 +238,7 @@ class HermesDaemon:
         self._last_loss_time = 0.0
         self._last_atr = 0.0  # آخرین ATR زنده — trailing تحلیلی
         self._tracked_positions: dict[int, BrokerPosition] = {}
+        self._untracked_reconcile_next_ts: float = 0.0  # A6: throttle untracked reconcile
         self._pending_signals: list[Signal] = []
 
     def _handle_bridge_error(self, e: Exception) -> None:
@@ -339,14 +342,18 @@ class HermesDaemon:
         h1_candles = []
         if "H1" in self.cfg.analysis.higher_timeframes:
             try:
-                h1_candles = self.mt5.get_candles(self.cfg.symbol, "H1", 100)
+                h1_candles = self.mt5.get_candles(
+                    self.cfg.symbol, "H1", HTF_REQUEST_CANDLES["H1"]
+                )
             except Exception as e:
                 log.warning("H1 candles fetch failed: %s", e)
 
         h4_candles = []
         if "H4" in self.cfg.analysis.higher_timeframes:
             try:
-                h4_candles = self.mt5.get_candles(self.cfg.symbol, "H4", 50)
+                h4_candles = self.mt5.get_candles(
+                    self.cfg.symbol, "H4", HTF_REQUEST_CANDLES["H4"]
+                )
             except Exception as e:
                 log.warning("H4 candles fetch failed: %s", e)
 
@@ -365,35 +372,9 @@ class HermesDaemon:
             if sig.is_valid:
                 self._pending_signals.append(sig)
 
-        # پاکسازی سیگنال‌های منقضی‌شده از بافر (بیش از ۲۰ دقیقه گذشته)
-        now_ts = time.time()
-        valid_pending = []
-        for s in self._pending_signals:
-            try:
-                sig_age = now_ts - datetime.fromisoformat(s.timestamp.replace("Z", "+00:00")).timestamp()
-            except Exception:
-                sig_age = 0.0
-            if sig_age <= ENGINE_CFG.signal_valid_window_s:  # B2: مهلت اعتبار سیگنال از config
-                valid_pending.append(s)
-        self._pending_signals = valid_pending
-
-        # ۴) پوزیشن‌های در معرض ریسک و سقف همزمانی (Risk-Free Concurrency)
-        max_concurrent = getattr(self.cfg.gates, "max_concurrent_positions", 2)
-        risky_positions = [p for p in positions if not getattr(p, "is_risk_free", False)]
-        can_open = (len(risky_positions) < self.cfg.gates.max_open_positions and len(positions) < max_concurrent)
-
-        # ۵) سشن معاملاتی برای تحلیل خودکار — فقط در session_hours (UTC).
-        #    خارج از سشن نقدینگی کم است و اسپرد/اسلیپیج بالا.
-        #    بک‌تست: بازه ۰۰-۰۴ UTC با EV منفی. fail-closed.
-        #    سیگنال‌های کانال معاف هستند — صادرکننده زمانشان را تعیین کرده.
-        h_utc = time.gmtime().tm_hour
-        h0, h1 = self.cfg.analysis.session_hours
-        auto_allowed = h0 <= h_utc < h1
-        if not auto_allowed:
-            log.info(
-                "سشن بسته: %02d UTC خارج بازه [%d,%d) — تحلیل خودکار ممنوع",
-                h_utc, h0, h1,
-            )
+        # ۳.الف) هرس بافر سیگنال، سقف همزمانی و سشن معاملاتی
+        #   B1: این‌ها حالا بخشی از تابع تصمیم مشترک‌اند (core/decide.py) —
+        #   دیمن و بک‌تستر هر دو همان تابع را صدا می‌زنند، پس هیچ نسخهٔ دومی نیست.
 
         # ۶) تحلیل چندبعدی بازار (Technical + SMC/ICT + News + DXY Intermarket)
         eur_candles = None
@@ -420,145 +401,68 @@ class HermesDaemon:
             f"BLACKOUT ({view.news_reason})" if view.news_blackout else "CLEAR",
         )
 
-        # ۷) ساخت plan — اولویت اول: سیگنال‌های بافر کانال تلگرام
-        self.led.prune_expired_watchlist(time.time())
-        plan = None
-        executed_sig = None
-
-        for sig in self._pending_signals:
-            decision, plan_cand, wl_item = self.eng.evaluate_signal(
-                sig, view, tick, self.cfg.analysis.timeframe
-            )
-            if decision == "EXECUTE" and plan_cand is not None:
-                if can_open:
-                    plan = plan_cand
-                    executed_sig = sig
-                    log.info("سیگنال کانال تایید شد و آماده اجراست: %s", sig.signal_id)
-                    break
-                else:
-                    log.info("سیگنال معتبر %s در انتظار بسته/ریسک‌فری شدن پوزیشن باز باقی می‌ماند", sig.signal_id)
-            elif decision == "WATCHLIST" and wl_item is not None:
-                self.led.add_to_watchlist(wl_item)
-                executed_sig = sig
-                log.info("سیگنال به واچ‌لیست رفت: %s — %s", sig.signal_id, wl_item.get("reason"))
-                channel_name = getattr(sig, "source", "") or "کانال تلگرام"
-                self.notify.signal_evaluated(
-                    channel=channel_name, signal_id=sig.signal_id, side=sig.side.value,
-                    text=sig.raw_text, status="WATCHLIST", reason=wl_item.get("reason", "")
-                )
-                break
-            elif decision == "REJECT":
-                executed_sig = sig
-                reason_str = wl_item.get("reason", "رد بر اساس فیلترهای ریسک") if wl_item else "رد بر اساس فیلترهای ریسک"
-                log.info("سیگنال کانال رد شد: %s — %s", sig.signal_id, reason_str)
-                channel_name = getattr(sig, "source", "") or "کانال تلگرام"
-                self.notify.signal_evaluated(
-                    channel=channel_name, signal_id=sig.signal_id, side=sig.side.value,
-                    text=sig.raw_text, status="REJECTED", reason=reason_str
-                )
-                break
-
-        if executed_sig is not None:
-            self._pending_signals.remove(executed_sig)
-
-        # اگر پلنی از سیگنال‌های جدید نیامده، واچ‌لیست‌های گذشته را چک کن
-        wl_executed_item_id = None
-        wl_executed_item = None
-        if plan is None:
-            active_wl = self.led.get_active_watchlist(self.cfg.symbol)
-            for item in active_wl:
-                side = Side(item["side"])
-                # چک کردن آیا قیمت به ناحیه پولبک رسیده است
-                reached = (side == Side.BUY and tick.ask <= item["trigger_price"] + ENGINE_CFG.watchlist_pullback_tolerance_points and tick.ask >= item["sl"]) or \
-                          (side == Side.SELL and tick.bid >= item["trigger_price"] - ENGINE_CFG.watchlist_pullback_tolerance_points and tick.bid <= item["sl"])
-
-                if reached and not view.news_blackout:
-                    if item.get("tp", 0.0) > 0:
-                        rr = round(abs(item["tp"] - tick.mid) / max(0.1, abs(tick.mid - item["sl"])), 2)
-                    else:
-                        rr = 0.0
-                    plan = Plan(
-                        plan_id=f"wl-exec-{item['signal_id']}",
-                        symbol=item["symbol"],
-                        side=side,
-                        entry_price=tick.mid,
-                        stop_loss=item["sl"],
-                        take_profit=item["tp"],
-                        volume=0.0,
-                        grade=SetupGrade.A,
-                        source="watchlist_pullback",
-                        timeframe=self.cfg.analysis.timeframe,
-                        rr=rr,
-                        confidence=0.85,
-                        reasoning=f"واچ‌لیست پولبک فعال شد: {item['reason']}",
-                    )
-                    wl_executed_item_id = item["item_id"]
-                    wl_executed_item = item
-                    log.info("سیگنال واچ‌لیست پولبک زد و تبدیل به پلن شد: %s", plan.plan_id)
-                    break
-
-                # چک کردن آیا استاپ لاس یا تارگت قبل از پولبک لمس شده و باطل شده
-                target_hit = (side == Side.BUY and item["tp"] > 0 and tick.ask >= item["tp"]) or \
-                             (side == Side.SELL and item["tp"] > 0 and tick.bid <= item["tp"])
-                sl_hit = (side == Side.BUY and item["sl"] > 0 and tick.bid <= item["sl"]) or \
-                         (side == Side.SELL and item["sl"] > 0 and tick.ask >= item["sl"])
-                if target_hit:
-                    self.led.update_watchlist_status(item["item_id"], "target_reached")
-                    log.info("سیگنال واچ‌لیست به تارگت رسید و بسته شد: %s", item["item_id"])
-                elif sl_hit:
-                    self.led.update_watchlist_status(item["item_id"], "invalidated")
-                    log.info("سیگنال واچ‌لیست ابطال شد (لمس SL): %s", item["item_id"])
-
-        can_open_auto = (len(risky_positions) < self.cfg.gates.max_open_positions and len(positions) < max_concurrent)
-        last_loss = max(self.led.get_last_loss_time(), self._last_loss_time)
-        loss_cd_s = getattr(self.cfg.gates, "loss_cooldown_minutes", 45) * 60
+        # ۷) تصمیم ورود — تابع مشترک دیمن و بک‌تستر (core/decide.py::decide_entry)
+        #    ورودی‌ها همه داده‌اند و خروجی تصمیم است؛ اینجا فقط I/O انجام می‌شود:
+        #    هرس واچ‌لیست، ثبت/به‌روزرسانی لجر و نوتیفای.
         now_ts = time.time()
-        if last_loss > 0 and 0 <= (now_ts - last_loss) < loss_cd_s:
-            rem_m = int(round((loss_cd_s - (now_ts - last_loss)) / 60))
-            log.info("کول‌داون فعال است (%d دقیقه باقی‌مانده) — تحلیل و ورود خودکار متوقف شد", rem_m)
-            auto_allowed = False
+        self.led.prune_expired_watchlist(now_ts)
+        active_wl = self.led.get_active_watchlist(self.cfg.symbol)
+        last_loss = max(self.led.get_last_loss_time(), self._last_loss_time)
+        decision = decide_entry(
+            eng=self.eng,
+            view=view,
+            candles=candles,
+            tick=tick,
+            pending_signals=self._pending_signals,
+            active_watchlist=active_wl,
+            positions=positions,
+            cfg=self.cfg,
+            now_ts=now_ts,
+            h1_candles=h1_candles,
+            h4_candles=h4_candles,
+            last_loss_ts=last_loss,
+            log_sink=lambda fmt, args: log.info(fmt, *args),
+        )
 
-        if plan is None and can_open_auto and auto_allowed:
-            # ۱) اولویت نخست: ستاپ سازمانی هوشمند SMC/ICT (گرید A+)
-            plan = self.eng.plan_from_smc(
-                candles, view, h1_candles, self.cfg.analysis.timeframe, h4_candles=h4_candles, enable_judas=False
-            )
-            if plan is not None:
-                log.info("تحلیل خودکار: ستاپ سازمانی SMC %s (%s) تشخیص داده شد", plan.side.value, plan.reasoning)
-
-            # ۲) اولویت دوم: ستاپ تاییدشده روند EMA (فقط در روندهای استثنایی و پرقدرت)
-            if plan is None and view.is_trending and view.trend_strength >= ENGINE_CFG.ema_trend_setup_min_strength:
-                plan = self.eng.plan_from_analysis(
-                    candles, view, self.cfg.analysis.timeframe, h1_candles=h1_candles, h4_candles=h4_candles
+        # ۷.الف) اعمال اثرات جانبی تصمیم (بافر سیگنال، لجر، نوتیفای)
+        self._pending_signals = list(decision.pending_signals)
+        sig_outcome = decision.signal_outcome
+        executed_sig = None
+        if sig_outcome is not None:
+            self._pending_signals.remove(sig_outcome.signal)
+            channel_name = getattr(sig_outcome.signal, "source", "") or "کانال تلگرام"
+            if sig_outcome.decision == "EXECUTE":
+                executed_sig = sig_outcome.signal
+            elif sig_outcome.decision == "WATCHLIST" and sig_outcome.watchlist_item is not None:
+                self.led.add_to_watchlist(sig_outcome.watchlist_item)
+                self.notify.signal_evaluated(
+                    channel=channel_name, signal_id=sig_outcome.signal.signal_id,
+                    side=sig_outcome.signal.side.value,
+                    text=sig_outcome.signal.raw_text, status="WATCHLIST",
+                    reason=sig_outcome.watchlist_item.get("reason", ""),
                 )
-                if plan is not None:
-                    log.info("تحلیل خودکار: ستاپ روند-EMA %s تشخیص داده شد", plan.side.value)
-
-        # b254: ثبت پیش‌دستانه ستاپ‌های QML در واچ‌لیست (Proactive SMC Watchlist)
-        if plan is None and view.smc and view.smc.qml and not view.news_blackout and auto_allowed:
-            qml = view.smc.qml
-            dist_to_qml = abs(tick.mid - qml.level)
-            if view.atr * ENGINE_CFG.qml_watchlist_min_atr < dist_to_qml <= view.atr * ENGINE_CFG.qml_watchlist_max_atr:
-                qml_side = Side.SELL if qml.qml_type == "BEARISH_QML" else Side.BUY
-                item_id = f"wl-qml-{int(candles[-1].time)}"
-                now_cur = time.time()
-                if not self.led.get_watchlist_item(item_id):
-                    wl_item = {
-                        "item_id": item_id,
-                        "signal_id": item_id,
-                        "symbol": self.cfg.symbol,
-                        "side": qml_side.value,
-                        "entry_price": qml.level,
-                        "trigger_price": qml.level,
-                        "sl": qml.invalidation,
-                        "tp": qml.target,
-                        "added_at": now_cur,
-                        "expires_at": now_cur + ENGINE_CFG.watchlist_ttl_s,
-                        "status": "waiting",
-                        "reason": f"SMC QML Proactive: پولبک به شانه چپ {qml.level:,.2f}",
-                    }
-                    self.led.add_to_watchlist(wl_item)
-                    log.info("ستاپ سازمانی QML به واچ‌لیست اضافه شد: %s (فاصله: %.2f)", item_id, dist_to_qml)
+            elif sig_outcome.decision == "REJECT":
+                self.notify.signal_evaluated(
+                    channel=channel_name, signal_id=sig_outcome.signal.signal_id,
+                    side=sig_outcome.signal.side.value,
+                    text=sig_outcome.signal.raw_text, status="REJECTED",
+                    reason=sig_outcome.reject_reason or "",
+                )
+        for wl_update in decision.watchlist_updates:
+            self.led.update_watchlist_status(wl_update["item_id"], wl_update["status"])
+        wl_executed_item_id = None
+        wl_executed_item = decision.executed_watchlist_item
+        if wl_executed_item is not None:
+            wl_executed_item_id = wl_executed_item["item_id"]
+        if decision.proactive_watchlist_item is not None:
+            qml_item = decision.proactive_watchlist_item
+            if not self.led.get_watchlist_item(qml_item["item_id"]):
+                self.led.add_to_watchlist(qml_item)
+                log.info(
+                    "ستاپ سازمانی QML به واچ‌لیست اضافه شد: %s (فاصله: %.2f)",
+                    qml_item["item_id"], decision.proactive_qml_distance,
+                )
+        plan = decision.plan
 
         if plan is None:
             return  # ستاپی وجود ندارد → منتظر می‌مانیم
@@ -660,6 +564,20 @@ class HermesDaemon:
         if closed_tickets:
             self._reconcile_broker_closed_positions(closed_tickets)
         self._tracked_positions = current_map
+
+        # A6: restart leak — پوزیشن‌هایی که وقتی دیمن خواب بود بسته شدند هرگز در
+        # _tracked_positions نبوده‌اند، پس _reconcile_broker_closed_positions نمی‌بیندشان.
+        if not self.dry_run and time.time() >= self._untracked_reconcile_next_ts:
+            self._untracked_reconcile_next_ts = time.time() + 300.0
+            try:
+                _ut_deals = self.mt5.get_history_deals(
+                    days=DEAL_WINDOW_DAYS, symbol=self.cfg.symbol)
+            except Exception as e:
+                _ut_deals = None
+                log.warning("deals for untracked reconcile unreadable: %s", e)
+            reconcile_untracked_closed_positions(
+                self.led._con, _ut_deals,
+                skip_tickets=set(self._tracked_positions), now_ts=time.time())
 
         if not positions:
             return
