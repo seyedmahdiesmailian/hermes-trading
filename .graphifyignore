@@ -1,0 +1,13 @@
+# graphify corpus scope — keep the graph to live code, not the archive
+archive/
+data/
+logs/
+backups/
+.venv/
+venv/
+node_modules/
+*.jsonl
+*.log
+*.db
+*.sqlite
+*.csv
