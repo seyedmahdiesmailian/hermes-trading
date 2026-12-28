@@ -266,7 +266,9 @@ def test_entry_decision_parity_daemon_vs_backtest():
     «چه کسی برنده شد»، پلن (ورود/استاپ/تارگت/سورس)، لاگ‌ها، بافر سیگنال و
     وضعیت واچ‌لیست.
     """
-    bars = golden_bars(0, 400)
+    # b268: با تارگت ۳R و BE ۱.۳R پوزیشن‌ها طولانی‌تر باز می‌مانند؛ این پنجره
+    # از دادهٔ طلایی ۱۶۲ کندل قابل‌مقایسه دارد (پنجرهٔ ۰ فقط ۲۵تا داشت)
+    bars = golden_bars(1200, 400)
     signals: list[Signal] = []
     bt = Backtester()
     bt.run(bars, signals)

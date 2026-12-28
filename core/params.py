@@ -126,7 +126,7 @@ class EngineCfg:
     dead_range_strength_max: float = 0.12
     high_risk_hours_utc: tuple[int, ...] = (12, 15, 18, 20)
     ob_blocked_hours_utc: tuple[int, ...] = (17,)
-    fvg_blocked_hours_utc: tuple[int, ...] = (2, 3, 4)
+    fvg_blocked_hours_utc: tuple[int, ...] = (0, 1, 2, 3, 4, 5)  # b268: سشن آسیا/رول‌اوور
     fvg_ranging_strength_min: float = 0.30
     fvg_ranging_strength_veto: float = 0.20
     sl_buffer_atr_mult_wide: float = 0.25
@@ -136,9 +136,9 @@ class EngineCfg:
     thrust_body_atr_mult: float = 0.35
     thrust_wick_range_frac: float = 0.20
     smc_min_stop_atr_mult: float = 1.2
-    smc_max_stop_atr_mult: float = 2.2
+    smc_max_stop_atr_mult: float = 1.5  # b268: سقف استاپ SMC (کوتاه‌تر → R بالاتر)
     rtm_max_stop_atr_mult: float = 2.5
-    smc_tp_rr_mult: float = 2.0
+    smc_tp_rr_mult: float = 3.0  # b268: تارگت OB/FVG
     rtm_tp_rr_mult: float = 2.5
     # ── قانون واحد Premium/Discount (B4) ──
     equilibrium_fib: float = 0.50          # قانون سخت‌گیرانه تحلیل: خرید فقط زیر ۰.۵۰

@@ -859,7 +859,7 @@ class TestEngineHybrid:
         tick = Tick(symbol="XAUUSD", bid=2040.0, ask=2040.2, time=int(now))
         from core.engine import MarketView
         view = MarketView(
-            trend="bearish", trend_strength=0.5, atr=5.0, spread=0.2,
+            trend="bearish", trend_strength=0.5, atr=8.0, spread=0.2,  # b268: stop 12pt = 1.5×ATR (سقف جدید)
             last_price=2040.0, support=2020.0, resistance=2050.0,
             smc=smc_view
         )
@@ -904,7 +904,7 @@ class TestEngineHybrid:
             judas_swing="BEARISH_JUDAS", swing_high=2050.0, swing_low=2020.0
         )
         view = MarketView(
-            trend="bearish", trend_strength=0.5, atr=5.0, spread=0.2,
+            trend="bearish", trend_strength=0.5, atr=8.0, spread=0.2,  # b268: stop 12pt = 1.5×ATR (سقف جدید)
             last_price=2040.0, support=2020.0, resistance=2050.0,
             smc=smc_view
         )
@@ -947,7 +947,7 @@ class TestEngineHybrid:
             qml=qml_pattern
         )
         view = MarketView(
-            trend="bearish", trend_strength=0.5, atr=5.0, spread=0.2,
+            trend="bearish", trend_strength=0.5, atr=8.0, spread=0.2,  # b268: stop 12pt = 1.5×ATR (سقف جدید)
             last_price=2040.0, support=2020.0, resistance=2050.0,
             smc=smc_view
         )
