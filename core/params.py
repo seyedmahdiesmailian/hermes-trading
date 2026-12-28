@@ -136,7 +136,7 @@ class EngineCfg:
     fvg_blocked_hours_utc: tuple[int, ...] = (0, 1, 2, 3, 4, 5)  # b268: سشن آسیا/رول‌اوور
     fvg_ranging_strength_min: float = 0.30
     fvg_ranging_strength_veto: float = 0.20
-    sl_buffer_atr_mult_wide: float = 0.25
+    sl_buffer_atr_mult_wide: float = 0.15  # b275: بافر استاپ SMC ۰.۲۵→۰.۱۵ ATR (IS ۴۹۸۰→۵۶۴۲)
     sl_buffer_min_points: float = 0.40
     consensus_trend_strength_min: float = 0.15
     counter_h4_veto: bool = False  # b270: وتوی ستاپ SMC خلاف روند ماژور H4
@@ -156,6 +156,11 @@ class EngineCfg:
     rtm_max_stop_atr_mult: float = 2.5
     smc_tp_rr_mult: float = 4.0  # b272: تارگت OB/FVG (b268: ۳.۰ → ۴.۰)
     rtm_tp_rr_mult: float = 3.0  # b269
+    tp_mode: str = "rr"          # b275: روش تعیین تارگت — rr | structure | structure_far | atr
+    tp_atr_mult: float = 4.0     # b275: ضریب تارگت ATR (فقط در tp_mode="atr")
+    struct_tp_min_rr: float = 1.5  # b275: کف RR برای پذیرش تارگت ساختاری (کمتر شد → برگشت به rr_mult)
+    struct_tp_max_rr: float = 6.0  # b275: سقف RR تارگت ساختاری (بیشتر شد → برش به این سقف)
+    struct_tp_buffer_atr_mult: float = 0.10  # b275: بافر جلوتر از سطح ساختاری (×ATR)
     # ── قانون واحد Premium/Discount (B4) ──
     equilibrium_fib: float = 0.50          # قانون سخت‌گیرانه تحلیل: خرید فقط زیر ۰.۵۰
     extreme_premium_fib: float = 0.80      # وتوی زون افراطی SMC (OB/FVG) + جریمه گرید
@@ -384,6 +389,14 @@ def _hours(d: dict, key: str, default: tuple[int, ...]) -> tuple[int, ...]:
     return tuple(int(h) for h in v)
 
 
+def _tp_mode(d: dict, default: str) -> str:
+    """b275: روش تعیین تارگت — فقط 'rr' یا 'structure' (fail-closed روی غلط تایپی)."""
+    v = d.get("tp_mode", default)
+    if v not in ("rr", "structure", "structure_far", "atr"):
+        raise ConfigError(f"tp_mode باید rr|structure|structure_far|atr باشد، نه {v!r}")
+    return v
+
+
 def load_engine_cfg(path: Path = DEFAULT_CONFIG_PATH) -> EngineCfg:
     """خواندن بخش `engine` از config.yaml → EngineCfg.
 
@@ -437,6 +450,11 @@ def load_engine_cfg(path: Path = DEFAULT_CONFIG_PATH) -> EngineCfg:
         rtm_max_stop_atr_mult=_num(e, "rtm_max_stop_atr_mult", defaults.rtm_max_stop_atr_mult),
         smc_tp_rr_mult=_num(e, "smc_tp_rr_mult", defaults.smc_tp_rr_mult),
         rtm_tp_rr_mult=_num(e, "rtm_tp_rr_mult", defaults.rtm_tp_rr_mult),
+        tp_mode=_tp_mode(e, defaults.tp_mode),
+        tp_atr_mult=_num(e, "tp_atr_mult", defaults.tp_atr_mult),
+        struct_tp_min_rr=_num(e, "struct_tp_min_rr", defaults.struct_tp_min_rr),
+        struct_tp_max_rr=_num(e, "struct_tp_max_rr", defaults.struct_tp_max_rr),
+        struct_tp_buffer_atr_mult=_num(e, "struct_tp_buffer_atr_mult", defaults.struct_tp_buffer_atr_mult),
         equilibrium_fib=_num(pd, "equilibrium", defaults.equilibrium_fib),
         extreme_premium_fib=_num(pd, "extreme_premium", defaults.extreme_premium_fib),
         extreme_discount_fib=_num(pd, "extreme_discount", defaults.extreme_discount_fib),

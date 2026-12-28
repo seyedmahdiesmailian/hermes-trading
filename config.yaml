@@ -63,7 +63,7 @@ engine:
   fvg_blocked_hours_utc: [0, 1, 2, 3, 4, 5]  # ساعات کم‌حجم FVG (UTC) — سشن آسیا/رول‌اوور (b268)
   fvg_ranging_strength_min: 0.30        # حداقل قدرت روند برای FVG در بازار رنج
   fvg_ranging_strength_veto: 0.20       # وتوی FVG در رنج با قدرت کمتر از این
-  sl_buffer_atr_mult_wide: 0.25         # بافر استاپ SMC = ۰.۲۵×ATR
+  sl_buffer_atr_mult_wide: 0.15         # b275: بافر استاپ SMC ۰.۲۵→۰.۱۵×ATR — IS ۴۹۸۰→۵۶۴۲، OOS ۱۶۷۶→۱۶۸۱، R هر دو نیمه بالاتر
   sl_buffer_min_points: 0.40            # حداقل بافر استاپ (دلار بر اونس)
   consensus_trend_strength_min: 0.15    # حداقل قدرت روند برای رأی اجماع
   counter_h4_veto: false                # b270: وتوی ستاپ SMC خلاف روند H4 — تست شد، ضرر داد (IS 2979→2486، OOS 1169→857)
@@ -83,6 +83,12 @@ engine:
   rtm_max_stop_atr_mult: 2.5            # سقف فاصله استاپ QML
   smc_tp_rr_mult: 4.0                   # b272: تارگت دورتر — IS 2532→3175، OOS 1297→1316، PF هر دو نیمه بالاتر
   rtm_tp_rr_mult: 3.0                   # b269: تارگت QML هم‌تراز SMC (۳R)
+  # b275: روش تعیین تارگت
+  tp_mode: rr                           # rr | structure | structure_far | atr (b275)
+  tp_atr_mult: 4.0                      # ضریب تارگت ATR — فقط در tp_mode=atr
+  struct_tp_min_rr: 1.5                 # کف RR پذیرش تارگت ساختاری (کمتر → برگشت به rr_mult)
+  struct_tp_max_rr: 6.0                 # سقف RR تارگت ساختاری
+  struct_tp_buffer_atr_mult: 0.10       # بافر جلوتر از سطح ساختاری (×ATR)
   # B4: یک کتاب قانون برای Premium/Discount — آستانه‌ها per-family
   premium_discount:
     equilibrium: 0.50        # قانون سخت‌گیرانه تحلیل: خرید فقط زیر ۰.۵۰

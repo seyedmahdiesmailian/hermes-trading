@@ -567,7 +567,7 @@ class Engine:
                 if (sl - entry) < min_stop:
                     sl = round(entry + min_stop, 2)
                 if (sl - entry) <= max_stop:
-                    tp = round(entry - (sl - entry) * ENGINE_CFG.rtm_tp_rr_mult, 2)
+                    tp = _pick_tp(Side.SELL, entry, sl, ENGINE_CFG.rtm_tp_rr_mult, view, smc)
                     rr = round(abs(entry - tp) / max(0.1, abs(sl - entry)), 2)
                     return Plan(
                         plan_id=f"smc-judas-{int(candles[-1].time)}",
@@ -596,7 +596,7 @@ class Engine:
                 if (entry - sl) < min_stop:
                     sl = round(entry - min_stop, 2)
                 if (entry - sl) <= max_stop:
-                    tp = round(entry + (entry - sl) * ENGINE_CFG.rtm_tp_rr_mult, 2)
+                    tp = _pick_tp(Side.BUY, entry, sl, ENGINE_CFG.rtm_tp_rr_mult, view, smc)
                     rr = round(abs(tp - entry) / max(0.1, abs(entry - sl)), 2)
                     return Plan(
                         plan_id=f"smc-judas-{int(candles[-1].time)}",
@@ -649,7 +649,7 @@ class Engine:
                         if (entry - sl) < min_stop:
                             sl = round(entry - min_stop, 2)
                         if (entry - sl) <= max_stop:
-                            tp = round(entry + (entry - sl) * ENGINE_CFG.smc_tp_rr_mult, 2)
+                            tp = _pick_tp(Side.BUY, entry, sl, ENGINE_CFG.smc_tp_rr_mult, view, smc)
                             rr = round(abs(tp - entry) / max(0.1, abs(entry - sl)), 2)
                             return Plan(
                                 plan_id=f"smc-ob-{int(candles[-1].time)}",
@@ -683,7 +683,7 @@ class Engine:
                         if (sl - entry) < min_stop:
                             sl = round(entry + min_stop, 2)
                         if (sl - entry) <= max_stop:
-                            tp = round(entry - (sl - entry) * ENGINE_CFG.smc_tp_rr_mult, 2)
+                            tp = _pick_tp(Side.SELL, entry, sl, ENGINE_CFG.smc_tp_rr_mult, view, smc)
                             rr = round(abs(entry - tp) / max(0.1, abs(sl - entry)), 2)
                             return Plan(
                                 plan_id=f"smc-ob-{int(candles[-1].time)}",
@@ -714,7 +714,7 @@ class Engine:
                             if (entry - sl) < min_stop:
                                 sl = round(entry - min_stop, 2)
                             if (entry - sl) <= max_stop:
-                                tp = round(entry + (entry - sl) * ENGINE_CFG.rtm_tp_rr_mult, 2)
+                                tp = _pick_tp(Side.BUY, entry, sl, ENGINE_CFG.rtm_tp_rr_mult, view, smc)
                                 rr = round(abs(tp - entry) / max(0.1, abs(entry - sl)), 2)
                                 return Plan(
                                     plan_id=f"rtm-ftr-{int(candles[-1].time)}",
@@ -741,7 +741,7 @@ class Engine:
                             if (sl - entry) < min_stop:
                                 sl = round(entry + min_stop, 2)
                             if (sl - entry) <= max_stop:
-                                tp = round(entry - (sl - entry) * ENGINE_CFG.rtm_tp_rr_mult, 2)
+                                tp = _pick_tp(Side.SELL, entry, sl, ENGINE_CFG.rtm_tp_rr_mult, view, smc)
                                 rr = round(abs(entry - tp) / max(0.1, abs(sl - entry)), 2)
                                 return Plan(
                                     plan_id=f"rtm-ftr-{int(candles[-1].time)}",
@@ -811,7 +811,7 @@ class Engine:
                         if (entry - sl) < min_stop:
                             sl = round(entry - min_stop, 2)
                         if (entry - sl) <= max_stop:
-                            tp = round(entry + (entry - sl) * ENGINE_CFG.smc_tp_rr_mult, 2)
+                            tp = _pick_tp(Side.BUY, entry, sl, ENGINE_CFG.smc_tp_rr_mult, view, smc)
                             rr = round(abs(tp - entry) / max(0.1, abs(entry - sl)), 2)
                             return Plan(
                                 plan_id=f"smc-fvg-{int(candles[-1].time)}",
@@ -858,7 +858,7 @@ class Engine:
                         if (sl - entry) < min_stop:
                             sl = round(entry + min_stop, 2)
                         if (sl - entry) <= max_stop:
-                            tp = round(entry - (sl - entry) * ENGINE_CFG.smc_tp_rr_mult, 2)
+                            tp = _pick_tp(Side.SELL, entry, sl, ENGINE_CFG.smc_tp_rr_mult, view, smc)
                             rr = round(abs(entry - tp) / max(0.1, abs(sl - entry)), 2)
                             zone_desc = "پرمیوم" if smc.zone == ZoneType.PREMIUM else "تعادلی"
                             return Plan(
@@ -890,7 +890,7 @@ class Engine:
                     if (entry - sl) < sw_min_stop:
                         sl = round(entry - sw_min_stop, 2)
                     if (entry - sl) <= sw_max_stop:
-                        tp = round(entry + (entry - sl) * ENGINE_CFG.sweep_tp_rr_mult, 2)
+                        tp = _pick_tp(Side.BUY, entry, sl, ENGINE_CFG.sweep_tp_rr_mult, view, smc)
                         rr = round(abs(tp - entry) / max(0.1, abs(entry - sl)), 2)
                         return Plan(
                             plan_id=f"smc-sweep-{int(candles[-1].time)}",
@@ -913,7 +913,7 @@ class Engine:
                     if (sl - entry) < sw_min_stop:
                         sl = round(entry + sw_min_stop, 2)
                     if (sl - entry) <= sw_max_stop:
-                        tp = round(entry - (sl - entry) * ENGINE_CFG.sweep_tp_rr_mult, 2)
+                        tp = _pick_tp(Side.SELL, entry, sl, ENGINE_CFG.sweep_tp_rr_mult, view, smc)
                         rr = round(abs(entry - tp) / max(0.1, abs(sl - entry)), 2)
                         return Plan(
                             plan_id=f"smc-sweep-{int(candles[-1].time)}",
@@ -1248,6 +1248,65 @@ def _ema(values: list[float], period: int) -> float:
     for v in values[1:]:
         ema = v * k + ema * (1 - k)
     return ema
+
+
+def _pick_tp(
+    side: Side,
+    entry: float,
+    sl: float,
+    rr_mult: float,
+    view: "MarketView",
+    smc_obj: Optional[object] = None,
+) -> float:
+    """b275: انتخاب تارگت — «R ثابت» یا «سطح ساختاری جلوی مسیر».
+
+    tp_mode == "rr" (پیش‌فرض): entry ± ریسک × rr_mult
+    tp_mode == "structure": نزدیک‌ترین سطح ساختار جلوی مسیر (مقاومت/سوئینگ بالا برای خرید،
+    حمایت/سوئینگ پایین برای فروش) منهای/به‌علاوهٔ بافر. اگر RR حاصل از کف
+    struct_tp_min_rr کمتر بود → برگشت به rr_mult؛ اگر از سقف struct_tp_max_rr بیشتر بود → برش.
+    """
+    risk = abs(entry - sl)
+    if risk <= 0:
+        return round(entry + risk * rr_mult, 2)
+    rr_tp = entry + risk * rr_mult if side is Side.BUY else entry - risk * rr_mult
+    mode = ENGINE_CFG.tp_mode
+    if mode == "rr":
+        return round(rr_tp, 2)
+
+    if mode == "atr":
+        # b275: تارگت بر مبنای نوسان — entry ± ATR × tp_atr_mult
+        dist = view.atr * ENGINE_CFG.tp_atr_mult
+        target = entry + dist if side is Side.BUY else entry - dist
+        rr = abs(target - entry) / risk
+        if rr < ENGINE_CFG.struct_tp_min_rr:
+            return round(rr_tp, 2)
+        if rr > ENGINE_CFG.struct_tp_max_rr:
+            target = entry + risk * ENGINE_CFG.struct_tp_max_rr if side is Side.BUY else entry - risk * ENGINE_CFG.struct_tp_max_rr
+        return round(target, 2)
+
+    buf = view.atr * ENGINE_CFG.struct_tp_buffer_atr_mult
+    swing = getattr(smc_obj, "swing_high", 0.0) if (smc_obj is not None and side is Side.BUY) else (
+        getattr(smc_obj, "swing_low", 0.0) if smc_obj is not None else 0.0
+    )
+    if side is Side.BUY:
+        levels = [lvl for lvl in (view.resistance, swing) if lvl and lvl - buf > entry]
+        target = min(levels) - buf if levels else None
+    else:
+        levels = [lvl for lvl in (view.support, swing) if lvl and lvl + buf < entry]
+        target = max(levels) + buf if levels else None
+    if target is None:
+        return round(rr_tp, 2)
+
+    if mode == "structure_far":
+        # b275: فقط اگر سطح ساختاری دورتر از تارگت R باشد (TP را بلندتر می‌کند، هرگز کوتاه‌تر نه)
+        target = max(target, rr_tp) if side is Side.BUY else min(target, rr_tp)
+
+    rr = abs(target - entry) / risk
+    if rr < ENGINE_CFG.struct_tp_min_rr:
+        return round(rr_tp, 2)
+    if rr > ENGINE_CFG.struct_tp_max_rr:
+        target = entry + risk * ENGINE_CFG.struct_tp_max_rr if side is Side.BUY else entry - risk * ENGINE_CFG.struct_tp_max_rr
+    return round(target, 2)
 
 
 def _h1_fvg_zones(h1_candles: Optional[list[Candle]], lookback: int = 40) -> list[tuple[float, float, str]]:

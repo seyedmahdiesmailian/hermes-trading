@@ -2771,6 +2771,60 @@ class TestWatchlistEngine:
         assert any("consecutive_losses" in r for r in outcome_denied.reasons)
 
 
+class TestB275TakeProfitModes:
+    """b275: حالت‌های تعیین تارگت — rr (پیش‌فرض) / structure / structure_far / atr."""
+
+    @staticmethod
+    def _view(resistance: float = 2075.0, support: float = 2040.0, atr: float = 5.0) -> MarketView:
+        return MarketView(
+            trend="bullish", trend_strength=0.5, atr=atr, spread=0.2,
+            last_price=2050.0, support=support, resistance=resistance,
+        )
+
+    @staticmethod
+    def _cfg(monkeypatch, **kw):
+        import dataclasses
+        import core.engine as eng_mod
+        monkeypatch.setattr(eng_mod, "ENGINE_CFG", dataclasses.replace(eng_mod.ENGINE_CFG, **kw))
+
+    def test_rr_mode_is_fixed_multiple(self, monkeypatch):
+        from core.engine import _pick_tp
+        self._cfg(monkeypatch, tp_mode="rr")
+        assert _pick_tp(Side.BUY, 2050.0, 2045.0, 4.0, self._view()) == 2070.0
+        assert _pick_tp(Side.SELL, 2050.0, 2055.0, 4.0, self._view(support=2020.0)) == 2030.0
+
+    def test_structure_mode_uses_level_minus_buffer(self, monkeypatch):
+        from core.engine import _pick_tp
+        self._cfg(monkeypatch, tp_mode="structure", struct_tp_buffer_atr_mult=0.10)
+        # مقاومت ۲۰۷۵ منهای بافر ۰.۵ = ۲۰۷۴.۵ (RR ۴.۹ ≥ کف ۱.۵) → پذیرفته
+        assert _pick_tp(Side.BUY, 2050.0, 2045.0, 4.0, self._view()) == 2074.5
+
+    def test_structure_mode_falls_back_when_too_close(self, monkeypatch):
+        from core.engine import _pick_tp
+        self._cfg(monkeypatch, tp_mode="structure", struct_tp_min_rr=1.5, struct_tp_buffer_atr_mult=0.10)
+        # مقاومت ۲۰۵۲ منهای بافر ۰.۵ = ۲۰۵۱.۵ → RR فقط ۰.۳ → برگشت به ۴R
+        assert _pick_tp(Side.BUY, 2050.0, 2045.0, 4.0, self._view(resistance=2052.0)) == 2070.0
+
+    def test_structure_far_never_shortens_target(self, monkeypatch):
+        from core.engine import _pick_tp
+        self._cfg(monkeypatch, tp_mode="structure_far", struct_tp_buffer_atr_mult=0.10)
+        # سطح ساختاری نزدیک‌تر از ۴R است → تارگت ۴R می‌ماند
+        assert _pick_tp(Side.BUY, 2050.0, 2045.0, 4.0, self._view(resistance=2052.0)) == 2070.0
+
+    def test_atr_mode_caps_at_max_rr(self, monkeypatch):
+        from core.engine import _pick_tp
+        self._cfg(monkeypatch, tp_mode="atr", tp_atr_mult=4.0, struct_tp_max_rr=6.0, struct_tp_min_rr=1.5)
+        # ATR ۵ × ۴ = ۲۰ فاصله؛ ریسک ۵ → RR ۴ → ۲۰۷۰
+        assert _pick_tp(Side.BUY, 2050.0, 2045.0, 4.0, self._view()) == 2070.0
+        # ATR بزرگ‌تر → RR از سقف ۶ می‌گذرد → برش به ۶R = ۲۰۸۰
+        assert _pick_tp(Side.BUY, 2050.0, 2045.0, 4.0, self._view(atr=12.5)) == 2080.0
+
+    def test_live_config_stays_on_rr(self):
+        from core.params import ENGINE_CFG
+        assert ENGINE_CFG.tp_mode == "rr"
+
+
+
 
 
 

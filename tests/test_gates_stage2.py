@@ -155,7 +155,7 @@ class TestB3HistoricalDefaults:
             "fvg_blocked_hours_utc": (0, 1, 2, 3, 4, 5),  # b268 (بود: (2, 3, 4))
             "fvg_ranging_strength_min": 0.30,        # engine:678
             "fvg_ranging_strength_veto": 0.20,       # engine:693
-            "sl_buffer_atr_mult_wide": 0.25,         # engine:361
+            "sl_buffer_atr_mult_wide": 0.15,         # b275 (بود 0.25)
             "sl_buffer_min_points": 0.40,            # engine:361
             "consensus_trend_strength_min": 0.15,    # engine:389,396
             "qml_retest_atr_mult": 0.30,             # b269 (بود 0.50) — engine:408
