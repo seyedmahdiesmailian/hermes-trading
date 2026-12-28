@@ -229,7 +229,8 @@ class Backtester:
         self.trades: list[Trade] = []
         self.denied: list[dict] = []
         self._ticket_seq = 1000
-        self._open: OpenTrade | None = None
+        # b278: چند پوزیشن همزمان (پریتی با «همزمانی بدون ریسک» دیمن: max_concurrent_positions)
+        self._opens: list[OpenTrade] = []
         self._cur_candle_close: float = 0.0
         self._cur_candle_ts: float = 0.0
 
@@ -255,6 +256,18 @@ class Backtester:
             self._last_exit_ts = ts
 
         self._on_sim_close = _on_sim_close
+
+    # ── سازگاری b278: دسترسی تک‌پوزیشنی قدیمی روی لیست پوزیشن‌ها ──
+    @property
+    def _open(self):
+        return self._opens[0] if self._opens else None
+
+    @_open.setter
+    def _open(self, ot):
+        if ot is None:
+            self._opens.clear()
+        else:
+            self._opens = [ot]
 
     # ── پیش‌پردازش state ═══════════════════════════════
 
@@ -327,8 +340,8 @@ class Backtester:
             window = ctx.window
 
             # ── ۱) خروج (دیمن: _exit_loop اول از همه اجرا می‌شود) ──
-            if self._open is not None:
-                self._process_exit(candles, i, now_ts, view=view)
+            for _ot in list(self._opens):
+                self._process_exit(candles, i, now_ts, view=view, ot=_ot)
 
             # ── ۲) ورود — همان تابع تصمیم زنده ──
             for s in signals:
@@ -342,9 +355,7 @@ class Backtester:
                     self._pending.append(s)
 
             self._wl_prune(now_ts)
-            positions = (
-                [self._open.to_broker_position(cur.close)] if self._open else []
-            )
+            positions = [ot.to_broker_position(cur.close) for ot in self._opens]
             bar_logs: list[str] = []
             active_wl = self._wl_active()
             decision = decide_entry(
@@ -404,7 +415,7 @@ class Backtester:
 
             # ── ۴) اجرا — سفارش بازار در بهترین تیک (خرید: ask، فروش: bid) ──
             fill = tick.ask if plan.side == Side.BUY else tick.bid
-            self._open = OpenTrade(
+            _new_ot = OpenTrade(
                 ticket=self._ticket_seq, symbol=plan.symbol, side=plan.side,
                 volume=outcome.volume, open_price=fill,
                 sl=plan.stop_loss, tp=plan.take_profit,
@@ -413,14 +424,15 @@ class Backtester:
                 grade=plan.grade,
                 source=plan.source,
             )
+            self._opens.append(_new_ot)
             self.exits.register_initial_sl(self._ticket_seq, plan.stop_loss)
             self._ticket_seq += 1
             if decision.executed_watchlist_item is not None:
                 self._wl_update(decision.executed_watchlist_item["item_id"], "executed")
             log.info(
                 "OPEN  #%d %s vol=%.2f entry=%.2f sl=%.2f tp=%.2f rr=%.2f [%s/%s]",
-                self._open.ticket, self._open.side.value, self._open.volume,
-                self._open.open_price, self._open.sl, self._open.tp, plan.rr,
+                _new_ot.ticket, _new_ot.side.value, _new_ot.volume,
+                _new_ot.open_price, _new_ot.sl, _new_ot.tp, plan.rr,
                 decision.decided_by, plan.source,
             )
 
@@ -497,7 +509,7 @@ class Backtester:
     # ── خروج ══════════════════════════════════
 
     def _process_exit(self, candles: list[Candle], i: int, now_ts: float,
-                      view=None) -> bool:
+                      view=None, ot: OpenTrade | None = None) -> bool:
         """پردازش خروج پوزیشن باز — همان ترتیب `_exit_loop` دیمن.
 
         ترتیب زنده (entry/hermes.py::_exit_loop):
@@ -508,7 +520,8 @@ class Backtester:
           ۴. محافظت خبر (`news_riskfree_sl`) → انتقال استاپ، بدون بستن
           ۵. `ExitManager.manage` (trailing / breakeven / partial / max_hold)
         """
-        ot = self._open
+        if ot is None:
+            ot = self._opens[0] if self._opens else None
         if ot is None:
             return False
         cur = candles[i]
@@ -531,7 +544,7 @@ class Backtester:
 
         # ۲) برخورد SL/TP
         friday_close_utc, news_buffer_points = position_close_params(self.cfg)
-        hit = self._check_sl_tp(cur)
+        hit = self._check_sl_tp(cur, ot)
         if hit is not None:
             exit_reason, exit_price = hit
         # ۳) بستن اجباری جمعهٔ آخر هفته
@@ -596,13 +609,14 @@ class Backtester:
         )
         self.trades.append(trade)
         self.exits.cleanup_ticket(ot.ticket)
-        self._open = None
+        if ot in self._opens:
+            self._opens.remove(ot)
         self._last_exit_ts = now_ts
         log.info("CLOSE #%d pnl=%+.2f reason=%s",
                  trade.ticket, pnl, exit_reason.value)
         return True
 
-    def _check_sl_tp(self, cur: Candle) -> tuple[ExitReason, float] | None:
+    def _check_sl_tp(self, cur: Candle, ot: OpenTrade | None = None) -> tuple[ExitReason, float] | None:
         """برخورد SL/TP در بازهٔ کندل — با «همان قاعدهٔ خالص» دیمن.
 
         دیمن در dry_run قیمت لحظه‌ای را به `simulate_sl_tp_hit` می‌دهد و در LIVE
@@ -610,7 +624,8 @@ class Backtester:
         اکسترمم‌های کندل (کف و سقف، به ترتیب زمانی محتمل) صدا می‌زند؛ هیچ
         مقایسهٔ SL/TP مستقلی این‌جا نیست. اولویت STOP_LOSS در خود تابع است.
         """
-        ot = self._open
+        if ot is None:
+            ot = self._opens[0] if self._opens else None
         if ot is None:
             return None
         probes = (cur.low, cur.high) if ot.side == Side.BUY else (cur.high, cur.low)
@@ -622,13 +637,15 @@ class Backtester:
 
     def _sim_modify(self, ticket: int, new_sl: float) -> None:
         """callback تغییر SL — در دیمن bridge، اینجا state شبیه‌ساز."""
-        if self._open is not None and self._open.ticket == ticket:
-            self._open.sl = new_sl
+        for ot in self._opens:
+            if ot.ticket == ticket:
+                ot.sl = new_sl
+                return
 
     def _sim_partial(self, ticket: int, percent: float) -> None:
         """callback بستن پله‌ای در شبیه‌ساز — ثبت سود ۵۰٪ حجم و نصف کردن حجم باز."""
-        ot = self._open
-        if ot is None or ot.ticket != ticket:
+        ot = next((o for o in self._opens if o.ticket == ticket), None)
+        if ot is None:
             return
         closed_vol = round(ot.volume * (percent / 100.0), 2)
         if closed_vol <= 0:

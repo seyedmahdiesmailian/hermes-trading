@@ -2771,6 +2771,48 @@ class TestWatchlistEngine:
         assert any("consecutive_losses" in r for r in outcome_denied.reasons)
 
 
+class TestB278ConcurrentPositions:
+    """b278: پریتی «همزمانی بدون ریسک» — بک‌تستر چند پوزیشن همزمان را نگه می‌دارد."""
+
+    @staticmethod
+    def _ot(ticket: int, **kw):
+        from entry.backtest import OpenTrade
+        from core.entities import Side
+        base = dict(
+            ticket=ticket, symbol="XAUUSD", side=Side.BUY, volume=0.10,
+            open_price=2000.0, sl=1990.0, tp=2030.0, open_time=1_780_000_000.0,
+            plan_id=f"smc-fvg-{ticket}", entry_rr=3.0, initial_sl=1990.0,
+        )
+        base.update(kw)
+        return OpenTrade(**base)
+
+    def test_two_open_trades_are_tracked_and_broker_list_has_both(self):
+        from entry.backtest import Backtester
+        bt = Backtester()
+        bt._opens = [self._ot(1001), self._ot(1002, sl=2000.0)]  # دومی ریسک‌فری
+        assert len(bt._opens) == 2
+        assert bt._open is bt._opens[0]           # سازگاری با دسترسی قدیمی
+        positions = [ot.to_broker_position(2010.0) for ot in bt._opens]
+        assert len(positions) == 2
+        assert positions[1].is_risk_free is True
+
+    def test_compat_setter_still_single(self):
+        from entry.backtest import Backtester
+        bt = Backtester()
+        bt._open = self._ot(2001)
+        assert len(bt._opens) == 1 and bt._open.ticket == 2001
+        bt._open = None
+        assert bt._opens == [] and bt._open is None
+
+    def test_closing_one_keeps_the_other(self):
+        from entry.backtest import Backtester
+        bt = Backtester()
+        first, second = self._ot(3001), self._ot(3002, sl=2000.0)
+        bt._opens = [first, second]
+        bt._opens.remove(first)
+        assert [ot.ticket for ot in bt._opens] == [3002]
+
+
 class TestB277SessionKnobs:
     """b277: پنجرهٔ ساعتی قفل استراحت + وتوی ساعتی سراسری — هر دو خالی = خاموش."""
 
