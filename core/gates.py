@@ -47,6 +47,21 @@ log = logging.getLogger(__name__)
 
 # XAUUSD: 1 لات = 100 اونس → 1.0 حرکت قیمت روی 1 لات = $100
 # B3: از config.yaml (بخش instrument) خوانده می‌شود، نه literal
+# b273: پیشوند plan_id → خانوادهٔ ستاپ (برای وتوی خانواده)
+_FAMILY_PREFIXES = (
+    "smc-ob", "smc-fvg", "smc-judas", "smc-sweep", "rtm-qml", "rtm-ftr", "wl-exec", "auto", "plan",
+)
+
+
+def _plan_family(plan) -> str:
+    """خانوادهٔ ستاپ از روی plan_id (b273)."""
+    pid = getattr(plan, "plan_id", "") or ""
+    for p in _FAMILY_PREFIXES:
+        if pid.startswith(p):
+            return p
+    return "other"
+
+
 CONTRACT_SIZE = Decimal(INSTRUMENT_CFG.contract_size)
 
 
@@ -113,6 +128,17 @@ class GatesEngine:
         max_losses = getattr(self._g, "max_consecutive_losses", DEFAULT_MAX_CONSECUTIVE_LOSSES)
         if consecutive_losses >= max_losses:
             reasons.append(f"consecutive_losses({consecutive_losses}/{max_losses})")
+
+        # ۰.الف.۲) وتوی خانوادهٔ ستاپ (b273): "smc-ob" کل خانواده، "smc-ob/BUY" یک سمت
+        disabled = getattr(self._g, "disabled_families", ()) or ()
+        if disabled:
+            fam = _plan_family(plan)
+            side_name = plan.side.value if hasattr(plan.side, "value") else str(plan.side)
+            for d in disabled:
+                d_fam, _, d_side = d.partition("/")
+                if d_fam and d_fam == fam and (not d_side or d_side.upper() == side_name.upper()):
+                    reasons.append(f"family_disabled({d})")
+                    break
 
         # ۰.ب) گیت پایان هفته و تعطیلی بروکر (Weekend / Friday Cutoff Gate)
         gm = time.gmtime(now)

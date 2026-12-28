@@ -1269,7 +1269,7 @@ class TestWatchlistEngine:
         assert summary["total_trades"] == 0
 
     def test_b235_backtest_loss_cooldown_parity(self):
-        """b235: Backtester tracks last_loss_ts and enforces 45-minute loss cooldown circuit breaker."""
+        """b235/b273: Backtester tracks last_loss_ts and enforces the configured loss-cooldown circuit breaker."""
         from entry.backtest import Backtester
         bt = Backtester()
         ts_10utc = 1700042400  # 2023-11-15 10:00:00 UTC (inside session_hours)
@@ -1295,21 +1295,23 @@ class TestWatchlistEngine:
             timeframe="M15", rr=2.0, confidence=0.8, reasoning="test",
         )
         account = AccountState(balance=5000.0, equity=5000.0, margin=0.0, margin_free=5000.0)
+        # 15 minutes after the loss (inside the configured cooldown window)
+        cd_min = bt.cfg.gates.loss_cooldown_minutes
         outcome = bt.gates.evaluate(
             plan, account, [], trades_today=0, daily_pnl=0.0,
             atr=5.0, spread=0.15,
             last_loss_ts=bt._last_loss_ts,
-            now_ts=ts_10utc + 3600 + 15 * 60,  # 15 minutes after loss
+            now_ts=ts_10utc + 3600 + 15 * 60,
         )
         assert not outcome.allowed
         assert any("loss_cooldown" in r for r in outcome.reasons)
 
-        # 50 minutes after loss (outside 45-min cooldown)
+        # cooldown + 5 minutes after loss (outside the cooldown window)
         outcome_ok = bt.gates.evaluate(
             plan, account, [], trades_today=0, daily_pnl=0.0,
             atr=5.0, spread=0.15,
             last_loss_ts=bt._last_loss_ts,
-            now_ts=ts_10utc + 3600 + 50 * 60,
+            now_ts=ts_10utc + 3600 + (cd_min + 5) * 60,
         )
         assert outcome_ok.allowed
 

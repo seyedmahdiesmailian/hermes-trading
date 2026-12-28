@@ -86,6 +86,7 @@ class Gates:
     sell_risk_factor: float = 1.0       # b271: ضریب ریسک سمت فروش
     loss_streak_after: int = 0          # b272: بعد از این تعداد باخت متوالی ریسک کم می‌شود (۰=خاموش)
     loss_streak_factor: float = 0.5     # b272: ضریب ریسک در حالت ترمز
+    disabled_families: tuple[str, ...] = ()  # b273: خانواده‌های خاموش ستاپ — "smc-ob" یا "smc-ob/BUY"
 
 
 @dataclass(frozen=True)
@@ -268,6 +269,7 @@ def load_config(path: Path = DEFAULT_CONFIG_PATH, bridge_token: str = "") -> Con
             sell_risk_factor=_num(g, "sell_risk_factor", 1.0),
             loss_streak_after=int(_num(g, "loss_streak_after", 0)),
             loss_streak_factor=_num(g, "loss_streak_factor", 0.5),
+            disabled_families=_names(g, "disabled_families", ()),
             )
 
         pos = raw["position"]
@@ -358,6 +360,18 @@ def _num_int(d: dict, key: str, default: int) -> int:
     if isinstance(v, bool) or not isinstance(v, int):
         raise ConfigError(f"{key} باید عدد صحیح باشد، نه {v!r}")
     return v
+
+
+def _names(d: dict, key: str, default: tuple[str, ...]) -> tuple[str, ...]:
+    """فهرست نام‌های متنی (b273) — نبودِ کلید → پیش‌فرض."""
+    if key not in d or d[key] is None:
+        return default
+    v = d[key]
+    if isinstance(v, str):
+        v = [v]
+    if not isinstance(v, (list, tuple)) or any(not isinstance(x, str) or not x.strip() for x in v):
+        raise ConfigError(f"{key} باید فهرست رشته‌های غیرخالی باشد، نه {v!r}")
+    return tuple(x.strip() for x in v)
 
 
 def _hours(d: dict, key: str, default: tuple[int, ...]) -> tuple[int, ...]:

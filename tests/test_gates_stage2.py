@@ -431,6 +431,38 @@ class TestB3ConstantsAreActuallyUsed:
         assert v_sell_same == v_sell_1
         assert abs(v_buy_half - v_buy_1 / 2) <= 0.02
 
+    def test_b273_disabled_family_veto(self):
+        """b273: وتوی خانواده — «smc-ob/BUY» فقط خریدهای OB را می‌بندد، نه فروش OB."""
+        from core.gates import _plan_family
+        ob_buy = _plan(plan_id="smc-ob-1700000000", side=Side.BUY)
+        ob_sell = _plan(plan_id="smc-ob-1700000000", side=Side.SELL, entry_price=2050.0,
+                        stop_loss=2060.0, take_profit=2030.0)
+        fvg_buy = _plan(plan_id="smc-fvg-1700000000", side=Side.BUY)
+        assert _plan_family(ob_buy) == "smc-ob"
+        assert _plan_family(fvg_buy) == "smc-fvg"
+        g = GatesEngine(_minimal_gates(disabled_families=("smc-ob/BUY",)))
+        acct = _healthy_account()
+        ts = _ts_utc(2026, 3, 10, 10)
+        r_buy = g.evaluate(ob_buy, acct, [], 0, 0.0, 5.0, 0.5, now_ts=ts)
+        r_sell = g.evaluate(ob_sell, acct, [], 0, 0.0, 5.0, 0.5, now_ts=ts)
+        r_fvg = g.evaluate(fvg_buy, acct, [], 0, 0.0, 5.0, 0.5, now_ts=ts)
+        assert any(x.startswith("family_disabled") for x in r_buy.reasons), r_buy.reasons
+        assert not any(x.startswith("family_disabled") for x in r_sell.reasons), r_sell.reasons
+        assert not any(x.startswith("family_disabled") for x in r_fvg.reasons), r_fvg.reasons
+
+    def test_b273_whole_family_veto(self):
+        """«smc-ob» بدون سمت، هر دو سمت خانواده را می‌بندد."""
+        ob_sell = _plan(plan_id="smc-ob-1700000000", side=Side.SELL, entry_price=2050.0,
+                        stop_loss=2060.0, take_profit=2030.0)
+        g = GatesEngine(_minimal_gates(disabled_families=("smc-ob",)))
+        r = g.evaluate(ob_sell, _healthy_account(), [], 0, 0.0, 5.0, 0.5, now_ts=_ts_utc(2026, 3, 10, 10))
+        assert any(x.startswith("family_disabled(smc-ob)") for x in r.reasons), r.reasons
+
+    def test_b273_config_carries_disabled_families(self):
+        """کانفیگ زنده باید وتوی خانواده را داشته باشد."""
+        cfg = load_config(CONFIG_PATH)
+        assert cfg.gates.disabled_families == ("smc-ob/BUY",)
+
     def test_engine_dead_range_uses_cfg(self, monkeypatch):
         """فیلتر رنج مرده باید آستانه را از ENGINE_CFG بخواند."""
         eng = Engine()

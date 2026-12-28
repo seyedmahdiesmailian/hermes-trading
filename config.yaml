@@ -27,7 +27,7 @@ gates:
   min_atr_stop_mult_signal: 1.2 # استاپ حداقل ATR×۱.۲ برای سیگنال‌های کانال تلگرام
   min_atr_stop_mult_watchlist: 0.8  # B3: کف استاپ واچ‌لیست پولبک (قبلاً literal در gates.py)
   max_spread_points: 3.0
-  loss_cooldown_minutes: 45     # دوره استراحت پس از هر استاپ (دقیقه)
+  loss_cooldown_minutes: 240    # b273: استراحت پس از استاپ ۴۵→۲۴۰ دقیقه — IS ۴۰۱۴→۴۵۵۷، OOS ۱۳۴۴→۱۴۴۵، DD ۱۱.۷→۸.۴٪
   max_consecutive_losses: 3     # سقف باخت‌های متوالی روزانه → توقف اضطراری (circuit breaker)
   # B3: گیت‌های زمانی پایان هفته و رول‌اوور (ساعت اعشاری UTC)
   friday_cutoff_utc: 19.5       # جمعه ۱۹:۳۰ → قطع ورود
@@ -43,6 +43,8 @@ gates:
   sell_risk_factor: 1.0
   loss_streak_after: 1                  # b272: بعد از هر باخت، ریسک معاملهٔ بعدی کم می‌شود (PF هر دو نیمه بالاتر)
   loss_streak_factor: 0.6               # b272: ضریب ریسک در حالت ترمز — IS +333$، DD 21.7→19.8٪، OOS PF 1.41→1.42
+  # b273: وتوی خانوادهٔ ستاپ — "smc-ob" کل خانواده، "smc-ob/BUY" فقط یک سمت
+  disabled_families: ["smc-ob/BUY"]     # b273: خریدهای Order Block در هر دو نیمه ضررده بودند (IS −۴۹۰$/۲۳ ترید، OOS −۱۱۹$/۷)
 
 # ── موتور تحلیل و ستاپ SMC/ICT (B3: قبلاً literal در core/engine.py) ──
 engine:
