@@ -123,7 +123,7 @@ class EngineCfg:
     analysis_max_stop_atr_mult: float = 2.5
     analysis_tp_rr_mult: float = 2.0
     # ── فیلترهای ستاپ‌های سازمانی SMC/ICT (plan_from_smc) ──
-    dead_range_strength_max: float = 0.12
+    dead_range_strength_max: float = 0.0  # b269
     high_risk_hours_utc: tuple[int, ...] = (12, 15, 18, 20)
     ob_blocked_hours_utc: tuple[int, ...] = (17,)
     fvg_blocked_hours_utc: tuple[int, ...] = (0, 1, 2, 3, 4, 5)  # b268: سشن آسیا/رول‌اوور
@@ -132,14 +132,15 @@ class EngineCfg:
     sl_buffer_atr_mult_wide: float = 0.25
     sl_buffer_min_points: float = 0.40
     consensus_trend_strength_min: float = 0.15
-    qml_retest_atr_mult: float = 0.50
+    counter_h4_veto: bool = False  # b270: وتوی ستاپ SMC خلاف روند ماژور H4
+    qml_retest_atr_mult: float = 0.30  # b269
     thrust_body_atr_mult: float = 0.35
     thrust_wick_range_frac: float = 0.20
     smc_min_stop_atr_mult: float = 1.2
     smc_max_stop_atr_mult: float = 1.5  # b268: سقف استاپ SMC (کوتاه‌تر → R بالاتر)
     rtm_max_stop_atr_mult: float = 2.5
     smc_tp_rr_mult: float = 3.0  # b268: تارگت OB/FVG
-    rtm_tp_rr_mult: float = 2.5
+    rtm_tp_rr_mult: float = 3.0  # b269
     # ── قانون واحد Premium/Discount (B4) ──
     equilibrium_fib: float = 0.50          # قانون سخت‌گیرانه تحلیل: خرید فقط زیر ۰.۵۰
     extreme_premium_fib: float = 0.80      # وتوی زون افراطی SMC (OB/FVG) + جریمه گرید
@@ -386,6 +387,7 @@ def load_engine_cfg(path: Path = DEFAULT_CONFIG_PATH) -> EngineCfg:
         sl_buffer_atr_mult_wide=_num(e, "sl_buffer_atr_mult_wide", defaults.sl_buffer_atr_mult_wide),
         sl_buffer_min_points=_num(e, "sl_buffer_min_points", defaults.sl_buffer_min_points),
         consensus_trend_strength_min=_num(e, "consensus_trend_strength_min", defaults.consensus_trend_strength_min),
+        counter_h4_veto=bool(e.get("counter_h4_veto", defaults.counter_h4_veto)),
         qml_retest_atr_mult=_num(e, "qml_retest_atr_mult", defaults.qml_retest_atr_mult),
         thrust_body_atr_mult=_num(e, "thrust_body_atr_mult", defaults.thrust_body_atr_mult),
         thrust_wick_range_frac=_num(e, "thrust_wick_range_frac", defaults.thrust_wick_range_frac),

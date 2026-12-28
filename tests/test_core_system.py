@@ -1771,7 +1771,7 @@ class TestWatchlistEngine:
         assert plan.side == Side.SELL
         assert plan.source == "smc_judas"
         assert plan.stop_loss > 2614.0  # Above the Judas sweep peak
-        assert plan.rr == 2.5
+        assert plan.rr == 3.0  # b269: rtm_tp_rr_mult 2.5 → 3.0 (Judas جزو خانوادهٔ RTM است)
         assert plan.take_profit < plan.entry_price
 
     def test_b239_backtester_sim_partial_deducts_broker_commission(self):

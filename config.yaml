@@ -50,7 +50,7 @@ engine:
   analysis_max_stop_atr_mult: 2.5       # سقف فاصله استاپ تحلیلی
   analysis_tp_rr_mult: 2.0              # ضریب تارگت تحلیل
   # فیلترهای ستاپ‌های سازمانی
-  dead_range_strength_max: 0.12         # رنج مرده: قدرت روند < ۰.۱۲
+  dead_range_strength_max: 0.0          # b269: وتوی «رنج مرده» خاموش شد — دادهٔ IS+OOS نشان داد ضرر نمی‌دهد
   high_risk_hours_utc: [12, 15, 18, 20] # ساعات پرریسک (UTC)
   ob_blocked_hours_utc: [17]            # ساعت کم‌حجم Order Block (UTC)
   fvg_blocked_hours_utc: [0, 1, 2, 3, 4, 5]  # ساعات کم‌حجم FVG (UTC) — سشن آسیا/رول‌اوور (b268)
@@ -59,14 +59,15 @@ engine:
   sl_buffer_atr_mult_wide: 0.25         # بافر استاپ SMC = ۰.۲۵×ATR
   sl_buffer_min_points: 0.40            # حداقل بافر استاپ (دلار بر اونس)
   consensus_trend_strength_min: 0.15    # حداقل قدرت روند برای رأی اجماع
-  qml_retest_atr_mult: 0.50             # فاصله تست مجدد QML
+  counter_h4_veto: false                # b270: وتوی ستاپ SMC خلاف روند H4 — تست شد، ضرر داد (IS 2979→2486، OOS 1169→857)
+  qml_retest_atr_mult: 0.30             # b269: تست مجدد QML تنگ‌تر (۰.۵ → ۰.۳ ATR)
   thrust_body_atr_mult: 0.35            # بدنه کندل نفوذ = ۰.۳۵×ATR
   thrust_wick_range_frac: 0.20          # سایه کندل نفوذ ≤ ۲۰٪ رنج کندل
   smc_min_stop_atr_mult: 1.2            # کف فاصله استاپ ستاپ‌های SMC
   smc_max_stop_atr_mult: 1.5            # سقف فاصله استاپ (OB/FVG/Judas/FTR) — b268: کوتاه‌تر = R بالاتر
   rtm_max_stop_atr_mult: 2.5            # سقف فاصله استاپ QML
   smc_tp_rr_mult: 3.0                   # ضریب تارگت OB/FVG — b268: تارگت دورتر، برنده‌ها بزرگ‌تر
-  rtm_tp_rr_mult: 2.5                   # ضریب تارگت QML/Judas/FTR
+  rtm_tp_rr_mult: 3.0                   # b269: تارگت QML هم‌تراز SMC (۳R)
   # B4: یک کتاب قانون برای Premium/Discount — آستانه‌ها per-family
   premium_discount:
     equilibrium: 0.50        # قانون سخت‌گیرانه تحلیل: خرید فقط زیر ۰.۵۰

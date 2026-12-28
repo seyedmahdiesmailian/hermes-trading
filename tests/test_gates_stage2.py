@@ -149,7 +149,7 @@ class TestB3HistoricalDefaults:
             "sl_atr_mult": 1.5,                      # SL_ATR_MULT
             "analysis_max_stop_atr_mult": 2.5,       # engine:286,293
             "analysis_tp_rr_mult": 2.0,              # engine:289,296
-            "dead_range_strength_max": 0.12,         # engine:347
+            "dead_range_strength_max": 0.0,          # b269 (بود 0.12) — engine:347
             "high_risk_hours_utc": (12, 15, 18, 20),  # engine:354
             "ob_blocked_hours_utc": (17,),           # engine:548
             "fvg_blocked_hours_utc": (0, 1, 2, 3, 4, 5),  # b268 (بود: (2, 3, 4))
@@ -158,14 +158,14 @@ class TestB3HistoricalDefaults:
             "sl_buffer_atr_mult_wide": 0.25,         # engine:361
             "sl_buffer_min_points": 0.40,            # engine:361
             "consensus_trend_strength_min": 0.15,    # engine:389,396
-            "qml_retest_atr_mult": 0.50,             # engine:408
+            "qml_retest_atr_mult": 0.30,             # b269 (بود 0.50) — engine:408
             "thrust_body_atr_mult": 0.35,            # engine:413
             "thrust_wick_range_frac": 0.20,          # engine:413
             "smc_min_stop_atr_mult": 1.2,            # engine:671-707
             "smc_max_stop_atr_mult": 1.5,            # b268 (بود 2.2)
             "rtm_max_stop_atr_mult": 2.5,            # engine:423,453
             "smc_tp_rr_mult": 3.0,                   # b268 (بود 2.0)
-            "rtm_tp_rr_mult": 2.5,                   # engine:428,488
+            "rtm_tp_rr_mult": 3.0,                   # b269 (بود 2.5) — engine:428,488
             "equilibrium_fib": 0.50,                 # engine:258-263
             "extreme_premium_fib": 0.80,             # engine:824-827
             "extreme_discount_fib": 0.20,
@@ -399,6 +399,23 @@ class TestB3OverridesFromConfig:
 # ══════════════════════════════════════════════════════════════════
 
 class TestB3ConstantsAreActuallyUsed:
+    def test_b270_counter_h4_veto_reads_cfg(self, monkeypatch):
+        """b270: وتوی خلاف‌روند H4 باید از ENGINE_CFG.counter_h4_veto بخواند و پیش‌فرضش خاموش باشد."""
+        eng = Engine()
+        now = 1762851600  # 09:00 UTC
+        candles = _flat_candles(35, now)
+        view = _view(trend="ranging", trend_strength=0.15,
+                     smc=_smc(0.70, judas_swing="BEARISH_JUDAS",
+                              swing_high=2050.0, swing_low=2020.0, asia_high=0.0))
+        # خاموش (پیش‌فرض) → پلن ساخته می‌شود
+        assert ENGINE_CFG.counter_h4_veto is False
+        assert eng.plan_from_smc(candles, view, enable_judas=True) is not None
+        # روشن + روند ماژور صعودی ⇒ ستاپ SELL وتو می‌شود
+        monkeypatch.setattr(engine_mod, "ENGINE_CFG",
+                            dataclasses.replace(ENGINE_CFG, counter_h4_veto=True))
+        view_bull = dataclasses.replace(view, h4_bias="BULLISH")
+        assert eng.plan_from_smc(candles, view_bull, enable_judas=True) is None
+
     def test_engine_dead_range_uses_cfg(self, monkeypatch):
         """فیلتر رنج مرده باید آستانه را از ENGINE_CFG بخواند."""
         eng = Engine()

@@ -376,6 +376,32 @@ class Engine:
         h4_candles: Optional[list[Candle]] = None,
         enable_judas: bool = True,
     ) -> Optional[Plan]:
+        """پوشش نازک: هستهٔ ساخت پلن + وتوی خلاف‌روند H4 (b270)."""
+        plan = self._plan_from_smc_core(candles, view, h1_candles, timeframe, h4_candles, enable_judas)
+        if plan is None or not ENGINE_CFG.counter_h4_veto:
+            return plan
+        bias = getattr(view, "h4_bias", "NEUTRAL")
+        if bias == "NEUTRAL" and h4_candles and len(h4_candles) >= 20:
+            cl = [c.close for c in h4_candles]
+            e20, e50 = _ema(cl, 20), _ema(cl, 50)
+            if cl[-1] > e20 > e50:
+                bias = "BULLISH"
+            elif cl[-1] < e20 < e50:
+                bias = "BEARISH"
+        if (plan.side == Side.BUY and bias == "BEARISH") or (plan.side == Side.SELL and bias == "BULLISH"):
+            log.info("ستاپ SMC رد شد: خلاف روند ماژور H4 (side=%s h4=%s)", plan.side.value, bias)
+            return None
+        return plan
+
+    def _plan_from_smc_core(
+        self,
+        candles: list[Candle],
+        view: MarketView,
+        h1_candles: Optional[list[Candle]] = None,
+        timeframe: str = "M15",
+        h4_candles: Optional[list[Candle]] = None,
+        enable_judas: bool = True,
+    ) -> Optional[Plan]:
         """ساخت ستاپ‌های اختصاصی و سازمانی پرایس‌اکشن هوشمند SMC/ICT (گرید A+)."""
         if view.news_blackout or not view.smc or len(candles) < 30:
             return None
