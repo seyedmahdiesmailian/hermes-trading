@@ -101,6 +101,10 @@ def cooldown_block(
     cd_min = getattr(gates_cfg, "loss_cooldown_minutes", DEFAULT_LOSS_COOLDOWN_MINUTES)
     cooldown_s = cd_min * 60
     active = last_loss_ts > 0 and 0 <= (now_ts - last_loss_ts) < cooldown_s
+    # b277: پنجرهٔ ساعتی قفل — خالی = همهٔ ساعات؛ پر = قفل فقط در این ساعات UTC
+    cd_hours = tuple(getattr(gates_cfg, "cooldown_hours_utc", ()) or ())
+    if active and cd_hours and time.gmtime(now_ts).tm_hour not in cd_hours:
+        active = False
     cd_after = int(getattr(gates_cfg, "cooldown_after_consecutive", 1) or 1)
     # معافیت فقط با شمارش معتبر (۰ = نامعلوم → قفل سر جایش می‌ماند، fail-closed)
     if active and 0 < int(consecutive_losses) < cd_after:
@@ -197,6 +201,11 @@ class GatesEngine:
         rollover_end = getattr(self._g, "rollover_end_utc", DEFAULT_ROLLOVER_END_UTC)
         if weekday in (0, 1, 2, 3) and (rollover_start <= time_decimal < rollover_end):
             reasons.append("nightly_rollover")
+
+        # ۰.د) وتوی ساعتی سراسری (b277) — خالی = خاموش
+        blocked_hours = tuple(getattr(self._g, "blocked_hours_utc", ()) or ())
+        if blocked_hours and gm.tm_hour in blocked_hours:
+            reasons.append(f"blocked_hour({gm.tm_hour:02d}Z)")
 
         # ۱) پوزیشن‌های باز — حقیقت زنده bridge (قرارداد b221: fail-closed)
         if positions is None:

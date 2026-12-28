@@ -2771,6 +2771,55 @@ class TestWatchlistEngine:
         assert any("consecutive_losses" in r for r in outcome_denied.reasons)
 
 
+class TestB277SessionKnobs:
+    """b277: پنجرهٔ ساعتی قفل استراحت + وتوی ساعتی سراسری — هر دو خالی = خاموش."""
+
+    @staticmethod
+    def _plan():
+        from core.entities import Plan, Side, SetupGrade
+        return Plan(
+            plan_id="smc-fvg-1", symbol="XAUUSD", side=Side.SELL,
+            entry_price=2000.0, stop_loss=2010.0, take_profit=1970.0,
+            volume=0.0, grade=SetupGrade.A, source="smc_fvg", timeframe="M15",
+            rr=3.0, confidence=0.9,
+        )
+
+    def _gates(self, **kw):
+        import dataclasses
+        from core.params import load_config
+        from core.gates import GatesEngine
+        return GatesEngine(dataclasses.replace(load_config().gates, **kw))
+
+    @staticmethod
+    def _ts(hour_utc: int) -> float:
+        import calendar
+        # چهارشنبه ۲۰۲۶-۰۶-۰۳ ساعت مشخص UTC
+        return float(calendar.timegm((2026, 6, 3, hour_utc, 30, 0, 0, 0, 0)))
+
+    def _eval(self, ge, hour_utc: int):
+        from core.entities import AccountState
+        now = self._ts(hour_utc)
+        acc = AccountState(balance=10000.0, equity=10000.0, margin=0.0, margin_free=10000.0)
+        return ge.evaluate(
+            self._plan(), acc, [], 0, 0.0, atr=5.0, spread=0.1,
+            last_loss_ts=now - 600, now_ts=now, consecutive_losses=1,
+        )
+
+    def test_cooldown_hours_off_by_default(self):
+        assert self._eval(self._gates(), 3).allowed is False
+
+    def test_cooldown_only_inside_listed_hours(self):
+        ge = self._gates(cooldown_hours_utc=(12, 13, 14))
+        assert self._eval(ge, 13).allowed is False       # در پنجره → قفل
+        assert self._eval(ge, 3).allowed is True         # بیرون پنجره → آزاد
+
+    def test_blocked_hours_vetoes_entry(self):
+        ge = self._gates(blocked_hours_utc=(3, 4), loss_cooldown_minutes=0)
+        r = self._eval(ge, 3)
+        assert r.allowed is False and any("blocked_hour(03Z)" in x for x in r.reasons)
+        assert self._eval(ge, 10).allowed is True
+
+
 class TestB276CooldownWaivers:
     """b276: معافیت‌های قفل استراحت — شمارش باخت متوالی، ریسک کوچک‌تر، دامنهٔ خانوادگی."""
 

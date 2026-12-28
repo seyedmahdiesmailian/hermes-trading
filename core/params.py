@@ -89,6 +89,8 @@ class Gates:
     cooldown_after_consecutive: int = 1        # b276: قفل استراحت فقط وقتی باخت‌های متوالی به این عدد رسید (۱=رفتار قبلی)
     cooldown_risk_factor: float = 0.0          # b276: ۰=بستن کامل در قفل | >۰=ورود مجدد با این ضریب ریسک
     cooldown_scope: str = "global"             # b276: global = همهٔ ستاپ‌ها | family = فقط خانوادهٔ باخته
+    cooldown_hours_utc: tuple[int, ...] = ()    # b277: قفل فقط در این ساعات UTC (خالی = همهٔ ساعات)
+    blocked_hours_utc: tuple[int, ...] = ()     # b277: وتوی ساعتی سراسری ورود (خالی = خاموش)
     disabled_families: tuple[str, ...] = ()  # b273: خانواده‌های خاموش ستاپ — "smc-ob" یا "smc-ob/BUY"
 
 
@@ -280,6 +282,8 @@ def load_config(path: Path = DEFAULT_CONFIG_PATH, bridge_token: str = "") -> Con
             cooldown_after_consecutive=int(_num(g, "cooldown_after_consecutive", 1)),
             cooldown_risk_factor=_num(g, "cooldown_risk_factor", 0.0),
             cooldown_scope=_cooldown_scope(g, "global"),
+            cooldown_hours_utc=_hours(g, "cooldown_hours_utc", ()),
+            blocked_hours_utc=_hours(g, "blocked_hours_utc", ()),
             disabled_families=_names(g, "disabled_families", ()),
             )
 
