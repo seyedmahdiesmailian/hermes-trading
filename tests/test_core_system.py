@@ -127,6 +127,26 @@ class TestCoreEntities:
 # ۲. تست‌های دروازه‌های ریسک (GatesEngine — Fail Closed)
 # ══════════════════════════════════════════════════════════════════
 
+
+def h1_fvg_stub(bottom: float, top: float, direction: str = "BULLISH", base_t: int = 1700000000) -> list:
+    """b274: سه کندل H1 که یک گپ هم‌جهت و هم‌پوشان با گپ M15 می‌سازند.
+
+    فیلتر `engine.fvg_h1_confluence` (روشن از b274) بدون دادهٔ H1 گپ FVG را رد می‌کند؛
+    این fixture همان ورودی H1 را برای تست‌های ستاپ FVG فراهم می‌کند.
+    """
+    if direction == "BULLISH":
+        return [
+            Candle(time=base_t, open=bottom - 1.0, high=bottom, low=bottom - 2.0, close=bottom - 0.5, volume=100),
+            Candle(time=base_t + 3600, open=bottom, high=top + 3.0, low=bottom - 0.5, close=top + 2.0, volume=100),
+            Candle(time=base_t + 7200, open=top + 2.0, high=top + 3.0, low=top, close=top + 1.0, volume=100),
+        ]
+    return [
+        Candle(time=base_t, open=top + 1.0, high=top + 2.0, low=top, close=top + 0.5, volume=100),
+        Candle(time=base_t + 3600, open=top, high=top + 0.5, low=bottom - 3.0, close=bottom - 2.0, volume=100),
+        Candle(time=base_t + 7200, open=bottom - 2.0, high=bottom, low=bottom - 3.0, close=bottom - 1.0, volume=100),
+    ]
+
+
 class TestGatesEngine:
     @pytest.fixture
     def default_gates(self):
@@ -1620,7 +1640,8 @@ class TestWatchlistEngine:
         assert unfilled[-1].midpoint == (unfilled[-1].top + unfilled[-1].bottom) / 2.0
 
         # Plan generation should recognize the FVG retest and generate plan
-        plan = engine.plan_from_smc(candles, view)
+        # b274: فیلتر هم‌گرایی H1 روشن است → گپ H1 هم‌جهت و هم‌پوشان لازم است
+        plan = engine.plan_from_smc(candles, view, h1_candles=h1_fvg_stub(1988.0, 1994.0))
         assert plan is not None
         assert plan.source == "smc_fvg"
         assert plan.side == Side.BUY
@@ -2230,7 +2251,9 @@ class TestWatchlistEngine:
             trend="bearish", trend_strength=0.5, atr=5.0, spread=0.2,
             last_price=2006.0, support=1990.0, resistance=2020.0, smc=smc,
         )
-        plan_approved = engine.plan_from_smc(candles, view_approved)
+        plan_approved = engine.plan_from_smc(
+            candles, view_approved, h1_candles=h1_fvg_stub(2005.0, 2010.0, "BEARISH")
+        )
         assert plan_approved is not None
         assert plan_approved.side == Side.SELL
         assert plan_approved.source == "smc_fvg"
@@ -2612,7 +2635,9 @@ class TestWatchlistEngine:
             trend="bullish", trend_strength=0.45, atr=5.0, spread=0.2,
             last_price=2042.0, support=2010.0, resistance=2060.0, smc=smc_bull_with_fvg,
         )
-        plan_allowed = engine.plan_from_smc(candles, view_bull_with_fvg)
+        plan_allowed = engine.plan_from_smc(
+            candles, view_bull_with_fvg, h1_candles=h1_fvg_stub(2037.0, 2043.0)
+        )
         assert plan_allowed is not None, "Bullish FVG continuation must be allowed in an uptrend"
         assert plan_allowed.side == Side.BUY
         assert plan_allowed.source == "smc_fvg"

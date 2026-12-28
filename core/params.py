@@ -146,7 +146,7 @@ class EngineCfg:
     sweep_max_fib_buy: float = 0.5  # b271: سقف فیب برای خرید در ستاپ سوئیپ (زیرش تخفیف مجاز)
     sweep_tp_rr_mult: float = 2.5  # b271: ضریب تارگت خانوادهٔ سوئیپ
     fvg_min_height_atr: float = 0.0  # b271: حداقل ارتفاع گپ FVG بر حسب ATR
-    fvg_h1_confluence: bool = False  # b271: فقط گپ FVG که با گپ H1 هم‌پوشانی هم‌جهت دارد
+    fvg_h1_confluence: bool = True  # b274: فقط گپ FVG هم‌پوشان با گپ H1 هم‌جهت (b271 کلید خاموش بود)
     fvg_min_depth: float = 0.0  # b272: حداقل عمق نفوذ قیمت به داخل گپ (۰..۱ از سمت ورودی)
     qml_retest_atr_mult: float = 0.30  # b269
     thrust_body_atr_mult: float = 0.35

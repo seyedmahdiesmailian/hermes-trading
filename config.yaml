@@ -73,7 +73,7 @@ engine:
   sweep_max_fib_buy: 0.5                # b271: سقف فیب خرید در ستاپ سوئیپ
   sweep_tp_rr_mult: 2.5                 # b271: ضریب تارگت خانوادهٔ سوئیپ
   fvg_min_height_atr: 0.0               # b271: حداقل ارتفاع گپ FVG بر حسب ATR
-  fvg_h1_confluence: false              # b271: فقط گپ FVG هم‌پوشان با گپ H1
+  fvg_h1_confluence: true               # b274: فقط گپ FVG هم‌پوشان با گپ H1 هم‌جهت — IS DD ۸.۴→۵.۷٪، OOS DD ۶.۰→۴.۳٪ (b271 رد شده بود، روی بیس b273 جواب داد)
   fvg_min_depth: 0.0                    # b272: حداقل عمق نفوذ قیمت به داخل گپ FVG (۰..۱)
   qml_retest_atr_mult: 0.30             # b269: تست مجدد QML تنگ‌تر (۰.۵ → ۰.۳ ATR)
   thrust_body_atr_mult: 0.35            # بدنه کندل نفوذ = ۰.۳۵×ATR
@@ -101,8 +101,8 @@ engine:
 
 # ─ـ مدیریت پوزیشن ─────────────────────────────────────
 position:
-  trailing_start_rr: 1.5        # فعال‌سازی trailing بعد از ۱.۵R سود
-  breakeven_rr: 1.3             # جابجایی SL به نقطه ورود بعد از ۱.۳R (b268: ۱.۰R نویز طلا را زود می‌زد)
+  trailing_start_rr: 1.8        # b274: ۱.۵ → ۱.۸ — زود حفاظت‌کردن برنده‌ها را می‌کشت (IS ۴۵۵۷→۴۹۸۰، OOS ۱۴۴۵→۱۶۷۶)
+  breakeven_rr: 1.8             # b274: ۱.۳ → ۱.۸ — قفل سربه‌سر زودهنگام نویز طلا را می‌زد (بهتر: ۱.۶..۳.۰ فلات) 
   max_hold_hours: 24            # خروج زمانی
   partial_tp_rr: 1.5            # بستن نیمی از حجم در سود ۱.۵R (سیو سود پله‌ای)
   partial_enabled: true         # فعال‌سازی بستن پله‌ای
