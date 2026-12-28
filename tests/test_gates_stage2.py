@@ -164,7 +164,7 @@ class TestB3HistoricalDefaults:
             "smc_min_stop_atr_mult": 1.2,            # engine:671-707
             "smc_max_stop_atr_mult": 1.5,            # b268 (بود 2.2)
             "rtm_max_stop_atr_mult": 2.5,            # engine:423,453
-            "smc_tp_rr_mult": 3.0,                   # b268 (بود 2.0)
+            "smc_tp_rr_mult": 4.0,                   # b272 (بود 3.0؛ b268: 2.0)
             "rtm_tp_rr_mult": 3.0,                   # b269 (بود 2.5) — engine:428,488
             "equilibrium_fib": 0.50,                 # engine:258-263
             "extreme_premium_fib": 0.80,             # engine:824-827

@@ -226,7 +226,8 @@ class GatesEngine:
             return GuardOutcome(allowed=False, reasons=reasons)
 
         # ── مجاز → محاسبه حجم بر اساس ریسک ───────────
-        volume = self._size_position(plan, account, daily_pnl=daily_pnl, weekly_pnl=weekly_pnl)
+        volume = self._size_position(plan, account, daily_pnl=daily_pnl, weekly_pnl=weekly_pnl,
+                                     consecutive_losses=consecutive_losses)
         if volume <= 0:
             return GuardOutcome(allowed=False, reasons=["size_failed"])
 
@@ -236,7 +237,8 @@ class GatesEngine:
     # ── private ───────────────────────────────────────
 
     def _size_position(
-        self, plan: Plan, account: AccountState | None, daily_pnl: float = 0.0, weekly_pnl: float = 0.0
+        self, plan: Plan, account: AccountState | None, daily_pnl: float = 0.0, weekly_pnl: float = 0.0,
+        consecutive_losses: int = 0
     ) -> float:
         """حجم بر اساس درصد ریسک: risk = equity × risk% / فاصله SL.
 
@@ -259,6 +261,11 @@ class GatesEngine:
             side_factor = self._g.buy_risk_factor if plan.side == Side.BUY else self._g.sell_risk_factor
             if side_factor != 1.0:
                 eff_risk *= side_factor
+
+            # b272: ترمز ریسک پس از باخت‌های متوالی (کاهش دراودان در سری‌های بد)
+            ls_after = getattr(self._g, "loss_streak_after", 0)
+            if ls_after > 0 and consecutive_losses >= ls_after:
+                eff_risk *= getattr(self._g, "loss_streak_factor", 0.5)
 
             # مقیاس‌پذیری دفاعی دراودان (DEFCON Drawdown Sizing)
             if account and account.balance > 0 and daily_pnl < 0:

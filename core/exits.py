@@ -23,6 +23,7 @@ from core.params import (
     DEFAULT_TRAILING_ATR_MULT,
     DEFAULT_TRAILING_ATR_MULT_TIGHT,
     DEFAULT_PARTIAL_CLOSE_PCT,
+    DEFAULT_TRAIL_TP_RATIO,
 )
 
 log = logging.getLogger(__name__)
@@ -371,7 +372,8 @@ class ExitManager:
 
     def _trail_sl_with_tp(self, pos: BrokerPosition) -> float | None:
         """محاسبه ترلینگ استاپ برای پلن‌های تارگت‌دار."""
-        dist = abs(pos.tp - pos.current_price) * 0.5
+        ratio = getattr(self._cfg, "trail_tp_ratio", DEFAULT_TRAIL_TP_RATIO)  # b272: قبلاً literal 0.5 بود
+        dist = abs(pos.tp - pos.current_price) * ratio
         if dist <= 0:
             return None
 

@@ -799,6 +799,10 @@ class Engine:
                     ) == "premium":
                         log.info("ستاپ SMC رد شد: خرید FVG در سقف رنج (Fib %.2f) پرریسک است", smc.fib_level)
                         continue
+                    # b272: ورود فقط با نفوذ به عمق مشخصی از گپ (ورود با تخفیف بیشتر، استاپ کوتاه‌تر)
+                    if ENGINE_CFG.fvg_min_depth > 0 and last_c.low > fvg.top - ENGINE_CFG.fvg_min_depth * (fvg.top - fvg.bottom):
+                        log.info("ستاپ FVG رد شد: نفوذ قیمت به عمق %.0f%% گپ نرسید", 100 * ENGINE_CFG.fvg_min_depth)
+                        continue
                     # b247: Consequent Encroachment 50% و ورود در مجاورت گپ بدون تعقیب قیمت در اوج
                     if (fvg.bottom <= entry <= fvg.top + buffer) and last_c.low <= fvg.top and last_c.close >= fvg.midpoint:
                         min_stop = round(view.atr * ENGINE_CFG.smc_min_stop_atr_mult, 2)
@@ -841,6 +845,10 @@ class Engine:
                         Side.SELL, smc, ENGINE_CFG.extreme_premium_fib, ENGINE_CFG.extreme_discount_fib
                     ) == "discount":
                         log.info("ستاپ SMC رد شد: فروش FVG در کف رنج (Fib %.2f) پرریسک است", smc.fib_level)
+                        continue
+                    # b272: ورود فروش فقط با نفوذ به عمق مشخصی از گپ از لبهٔ پایین
+                    if ENGINE_CFG.fvg_min_depth > 0 and last_c.high < fvg.bottom + ENGINE_CFG.fvg_min_depth * (fvg.top - fvg.bottom):
+                        log.info("ستاپ FVG رد شد: نفوذ قیمت به عمق %.0f%% گپ نرسید", 100 * ENGINE_CFG.fvg_min_depth)
                         continue
                     # b247: Consequent Encroachment 50% و ورود در مجاورت گپ بدون تعقیب قیمت در کف
                     if (fvg.bottom - buffer <= entry <= fvg.top) and last_c.high >= fvg.bottom and last_c.close <= fvg.midpoint:

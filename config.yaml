@@ -41,6 +41,8 @@ gates:
   # b271: ضریب ریسک به‌ازای سمت معامله
   buy_risk_factor: 0.5                  # b271: خریدها انتظار ریاضی ~صفر دارند (IS +۴$/ترید، OOS −۳$/ترید) → نصف ریسک
   sell_risk_factor: 1.0
+  loss_streak_after: 1                  # b272: بعد از هر باخت، ریسک معاملهٔ بعدی کم می‌شود (PF هر دو نیمه بالاتر)
+  loss_streak_factor: 0.6               # b272: ضریب ریسک در حالت ترمز — IS +333$، DD 21.7→19.8٪، OOS PF 1.41→1.42
 
 # ── موتور تحلیل و ستاپ SMC/ICT (B3: قبلاً literal در core/engine.py) ──
 engine:
@@ -70,13 +72,14 @@ engine:
   sweep_tp_rr_mult: 2.5                 # b271: ضریب تارگت خانوادهٔ سوئیپ
   fvg_min_height_atr: 0.0               # b271: حداقل ارتفاع گپ FVG بر حسب ATR
   fvg_h1_confluence: false              # b271: فقط گپ FVG هم‌پوشان با گپ H1
+  fvg_min_depth: 0.0                    # b272: حداقل عمق نفوذ قیمت به داخل گپ FVG (۰..۱)
   qml_retest_atr_mult: 0.30             # b269: تست مجدد QML تنگ‌تر (۰.۵ → ۰.۳ ATR)
   thrust_body_atr_mult: 0.35            # بدنه کندل نفوذ = ۰.۳۵×ATR
   thrust_wick_range_frac: 0.20          # سایه کندل نفوذ ≤ ۲۰٪ رنج کندل
   smc_min_stop_atr_mult: 1.2            # کف فاصله استاپ ستاپ‌های SMC
   smc_max_stop_atr_mult: 1.5            # سقف فاصله استاپ (OB/FVG/Judas/FTR) — b268: کوتاه‌تر = R بالاتر
   rtm_max_stop_atr_mult: 2.5            # سقف فاصله استاپ QML
-  smc_tp_rr_mult: 3.0                   # ضریب تارگت OB/FVG — b268: تارگت دورتر، برنده‌ها بزرگ‌تر
+  smc_tp_rr_mult: 4.0                   # b272: تارگت دورتر — IS 2532→3175، OOS 1297→1316، PF هر دو نیمه بالاتر
   rtm_tp_rr_mult: 3.0                   # b269: تارگت QML هم‌تراز SMC (۳R)
   # B4: یک کتاب قانون برای Premium/Discount — آستانه‌ها per-family
   premium_discount:
@@ -107,6 +110,7 @@ position:
   trailing_atr_mult: 2.0        # فاصله ترلینگ استاندارد = ۲.۰×ATR
   trailing_atr_mult_tight: 1.5  # فاصله ترلینگ فشرده = ۱.۵×ATR
   partial_close_pct: 50.0       # درصد حجم بسته‌شده در سیو سود پله‌ای
+  trail_tp_ratio: 0.5           # b272: فاصلهٔ ترلینگ = این ضریب × فاصلهٔ باقی‌مانده تا TP (قبلاً literal)
   # B2: قوانین خروج زنده (قبلاً literal در entry/hermes.py::_exit_loop)
   friday_close_utc: 20.25       # b254: بستن اجباری پوزیشن‌ها در این ساعت جمعه (UTC) قبل از گپ آخر هفته
   news_riskfree_buffer_points: 0.20  # در بلک‌اوت خبر، استاپ پوزیشن در سود به سربه‌سر ± این بافر منتقل می‌شود

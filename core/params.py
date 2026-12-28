@@ -43,6 +43,7 @@ DEFAULT_TRAILING_TIGHTEN_RR = 3.0
 DEFAULT_TRAILING_ATR_MULT = 2.0
 DEFAULT_TRAILING_ATR_MULT_TIGHT = 1.5
 DEFAULT_PARTIAL_CLOSE_PCT = 50.0
+DEFAULT_TRAIL_TP_RATIO = 0.5  # b272: نسبت فاصلهٔ ترلینگ به فاصلهٔ باقی‌مانده تا TP
 # ── B2: ثابت‌های حلقهٔ ورود که در entry/hermes.py به‌صورت literal مانده بودند ──
 DEFAULT_SIGNAL_VALID_WINDOW_S = 1200.0          # ۲۰ دقیقه مهلت اعتبار سیگنال کانال
 DEFAULT_WATCHLIST_PULLBACK_TOLERANCE_POINTS = 0.50  # تلورانس لمس trigger_price
@@ -83,6 +84,8 @@ class Gates:
     channel_prune_max_pnl: float = DEFAULT_CHANNEL_PRUNE_MAX_PNL        # سود خالص کمتر از این → هرس کانال
     buy_risk_factor: float = 1.0        # b271: ضریب ریسک سمت خرید (۱ = بدون تغییر)
     sell_risk_factor: float = 1.0       # b271: ضریب ریسک سمت فروش
+    loss_streak_after: int = 0          # b272: بعد از این تعداد باخت متوالی ریسک کم می‌شود (۰=خاموش)
+    loss_streak_factor: float = 0.5     # b272: ضریب ریسک در حالت ترمز
 
 
 @dataclass(frozen=True)
@@ -106,6 +109,7 @@ class PositionCfg:
     trailing_atr_mult: float = DEFAULT_TRAILING_ATR_MULT
     trailing_atr_mult_tight: float = DEFAULT_TRAILING_ATR_MULT_TIGHT
     partial_close_pct: float = DEFAULT_PARTIAL_CLOSE_PCT
+    trail_tp_ratio: float = DEFAULT_TRAIL_TP_RATIO  # b272: ضریب فاصلهٔ ترلینگ تا TP (قبلاً literal 0.5)
 
 
 @dataclass(frozen=True)
@@ -142,13 +146,14 @@ class EngineCfg:
     sweep_tp_rr_mult: float = 2.5  # b271: ضریب تارگت خانوادهٔ سوئیپ
     fvg_min_height_atr: float = 0.0  # b271: حداقل ارتفاع گپ FVG بر حسب ATR
     fvg_h1_confluence: bool = False  # b271: فقط گپ FVG که با گپ H1 هم‌پوشانی هم‌جهت دارد
+    fvg_min_depth: float = 0.0  # b272: حداقل عمق نفوذ قیمت به داخل گپ (۰..۱ از سمت ورودی)
     qml_retest_atr_mult: float = 0.30  # b269
     thrust_body_atr_mult: float = 0.35
     thrust_wick_range_frac: float = 0.20
     smc_min_stop_atr_mult: float = 1.2
     smc_max_stop_atr_mult: float = 1.5  # b268: سقف استاپ SMC (کوتاه‌تر → R بالاتر)
     rtm_max_stop_atr_mult: float = 2.5
-    smc_tp_rr_mult: float = 3.0  # b268: تارگت OB/FVG
+    smc_tp_rr_mult: float = 4.0  # b272: تارگت OB/FVG (b268: ۳.۰ → ۴.۰)
     rtm_tp_rr_mult: float = 3.0  # b269
     # ── قانون واحد Premium/Discount (B4) ──
     equilibrium_fib: float = 0.50          # قانون سخت‌گیرانه تحلیل: خرید فقط زیر ۰.۵۰
@@ -261,6 +266,8 @@ def load_config(path: Path = DEFAULT_CONFIG_PATH, bridge_token: str = "") -> Con
             channel_prune_max_pnl=_num(g, "channel_prune_max_pnl", DEFAULT_CHANNEL_PRUNE_MAX_PNL),
             buy_risk_factor=_num(g, "buy_risk_factor", 1.0),
             sell_risk_factor=_num(g, "sell_risk_factor", 1.0),
+            loss_streak_after=int(_num(g, "loss_streak_after", 0)),
+            loss_streak_factor=_num(g, "loss_streak_factor", 0.5),
             )
 
         pos = raw["position"]
@@ -276,6 +283,7 @@ def load_config(path: Path = DEFAULT_CONFIG_PATH, bridge_token: str = "") -> Con
             trailing_atr_mult=_num(pos, "trailing_atr_mult", DEFAULT_TRAILING_ATR_MULT),
             trailing_atr_mult_tight=_num(pos, "trailing_atr_mult_tight", DEFAULT_TRAILING_ATR_MULT_TIGHT),
             partial_close_pct=_num(pos, "partial_close_pct", DEFAULT_PARTIAL_CLOSE_PCT),
+            trail_tp_ratio=_num(pos, "trail_tp_ratio", DEFAULT_TRAIL_TP_RATIO),
         )
 
         an = raw["analysis"]
@@ -406,6 +414,7 @@ def load_engine_cfg(path: Path = DEFAULT_CONFIG_PATH) -> EngineCfg:
         sweep_tp_rr_mult=_num(e, "sweep_tp_rr_mult", defaults.sweep_tp_rr_mult),
         fvg_min_height_atr=_num(e, "fvg_min_height_atr", defaults.fvg_min_height_atr),
         fvg_h1_confluence=bool(e.get("fvg_h1_confluence", defaults.fvg_h1_confluence)),
+        fvg_min_depth=_num(e, "fvg_min_depth", defaults.fvg_min_depth),
         qml_retest_atr_mult=_num(e, "qml_retest_atr_mult", defaults.qml_retest_atr_mult),
         thrust_body_atr_mult=_num(e, "thrust_body_atr_mult", defaults.thrust_body_atr_mult),
         thrust_wick_range_frac=_num(e, "thrust_wick_range_frac", defaults.thrust_wick_range_frac),
