@@ -38,6 +38,9 @@ gates:
   channel_prune_min_trades: 10
   channel_prune_min_win_rate: 40.0
   channel_prune_max_pnl: -250.0
+  # b271: ضریب ریسک به‌ازای سمت معامله
+  buy_risk_factor: 0.5                  # b271: خریدها انتظار ریاضی ~صفر دارند (IS +۴$/ترید، OOS −۳$/ترید) → نصف ریسک
+  sell_risk_factor: 1.0
 
 # ── موتور تحلیل و ستاپ SMC/ICT (B3: قبلاً literal در core/engine.py) ──
 engine:
@@ -60,6 +63,13 @@ engine:
   sl_buffer_min_points: 0.40            # حداقل بافر استاپ (دلار بر اونس)
   consensus_trend_strength_min: 0.15    # حداقل قدرت روند برای رأی اجماع
   counter_h4_veto: false                # b270: وتوی ستاپ SMC خلاف روند H4 — تست شد، ضرر داد (IS 2979→2486، OOS 1169→857)
+  require_sweep_confirm: false          # b271: فقط ستاپ با تأیید شکار نقدینگی
+  require_h1_align: false               # b271: وتو اگر H1 خلاف جهت پلن باشد
+  sweep_reversal_enabled: false         # b271: خانوادهٔ جدید «بازگشت پس از شکار نقدینگی»
+  sweep_max_fib_buy: 0.5                # b271: سقف فیب خرید در ستاپ سوئیپ
+  sweep_tp_rr_mult: 2.5                 # b271: ضریب تارگت خانوادهٔ سوئیپ
+  fvg_min_height_atr: 0.0               # b271: حداقل ارتفاع گپ FVG بر حسب ATR
+  fvg_h1_confluence: false              # b271: فقط گپ FVG هم‌پوشان با گپ H1
   qml_retest_atr_mult: 0.30             # b269: تست مجدد QML تنگ‌تر (۰.۵ → ۰.۳ ATR)
   thrust_body_atr_mult: 0.35            # بدنه کندل نفوذ = ۰.۳۵×ATR
   thrust_wick_range_frac: 0.20          # سایه کندل نفوذ ≤ ۲۰٪ رنج کندل

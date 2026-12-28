@@ -416,6 +416,21 @@ class TestB3ConstantsAreActuallyUsed:
         view_bull = dataclasses.replace(view, h4_bias="BULLISH")
         assert eng.plan_from_smc(candles, view_bull, enable_judas=True) is None
 
+    def test_b271_side_risk_factor_scales_volume(self):
+        """b271: buy_risk_factor باید حجم خرید را نسبت به فروش مقیاس کند."""
+        acct = _healthy_account()
+        sell = _plan(side=Side.SELL, entry_price=2050.0, stop_loss=2060.0, take_profit=2030.0)
+        buy = _plan(side=Side.BUY)
+        g1 = GatesEngine(_minimal_gates())
+        v_buy_1 = g1._size_position(buy, acct)
+        v_sell_1 = g1._size_position(sell, acct)
+        assert v_buy_1 == v_sell_1
+        g2 = GatesEngine(_minimal_gates(buy_risk_factor=0.5))
+        v_buy_half = g2._size_position(buy, acct)
+        v_sell_same = g2._size_position(sell, acct)
+        assert v_sell_same == v_sell_1
+        assert abs(v_buy_half - v_buy_1 / 2) <= 0.02
+
     def test_engine_dead_range_uses_cfg(self, monkeypatch):
         """فیلتر رنج مرده باید آستانه را از ENGINE_CFG بخواند."""
         eng = Engine()

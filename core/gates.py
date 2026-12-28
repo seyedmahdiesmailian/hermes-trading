@@ -255,6 +255,11 @@ class GatesEngine:
             else:
                 eff_risk = base_risk * 0.25    # ۰.۵٪ برای سایر موارد
 
+            # b271: ضریب ریسک به‌ازای سمت معامله (خرید/فروش) — تنظیم تجربی از داده
+            side_factor = self._g.buy_risk_factor if plan.side == Side.BUY else self._g.sell_risk_factor
+            if side_factor != 1.0:
+                eff_risk *= side_factor
+
             # مقیاس‌پذیری دفاعی دراودان (DEFCON Drawdown Sizing)
             if account and account.balance > 0 and daily_pnl < 0:
                 dd_pct = (abs(daily_pnl) / account.balance) * 100.0

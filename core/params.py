@@ -81,6 +81,8 @@ class Gates:
     channel_prune_min_trades: int = DEFAULT_CHANNEL_PRUNE_MIN_TRADES    # حداقل تعداد ترید کانال برای ارزیابی
     channel_prune_min_win_rate: float = DEFAULT_CHANNEL_PRUNE_MIN_WIN_RATE  # وین‌ریت کمتر از این → هرس کانال
     channel_prune_max_pnl: float = DEFAULT_CHANNEL_PRUNE_MAX_PNL        # سود خالص کمتر از این → هرس کانال
+    buy_risk_factor: float = 1.0        # b271: ضریب ریسک سمت خرید (۱ = بدون تغییر)
+    sell_risk_factor: float = 1.0       # b271: ضریب ریسک سمت فروش
 
 
 @dataclass(frozen=True)
@@ -133,6 +135,13 @@ class EngineCfg:
     sl_buffer_min_points: float = 0.40
     consensus_trend_strength_min: float = 0.15
     counter_h4_veto: bool = False  # b270: وتوی ستاپ SMC خلاف روند ماژور H4
+    require_sweep_confirm: bool = False  # b271: فقط ستاپ‌هایی که شکار نقدینگی تأیید شده دارند
+    require_h1_align: bool = False  # b271: وتو اگر H1 خلاف جهت پلن باشد
+    sweep_reversal_enabled: bool = False  # b271: خانوادهٔ جدید «بازگشت پس از شکار نقدینگی»
+    sweep_max_fib_buy: float = 0.5  # b271: سقف فیب برای خرید در ستاپ سوئیپ (زیرش تخفیف مجاز)
+    sweep_tp_rr_mult: float = 2.5  # b271: ضریب تارگت خانوادهٔ سوئیپ
+    fvg_min_height_atr: float = 0.0  # b271: حداقل ارتفاع گپ FVG بر حسب ATR
+    fvg_h1_confluence: bool = False  # b271: فقط گپ FVG که با گپ H1 هم‌پوشانی هم‌جهت دارد
     qml_retest_atr_mult: float = 0.30  # b269
     thrust_body_atr_mult: float = 0.35
     thrust_wick_range_frac: float = 0.20
@@ -250,6 +259,8 @@ def load_config(path: Path = DEFAULT_CONFIG_PATH, bridge_token: str = "") -> Con
             channel_prune_min_trades=_num_int(g, "channel_prune_min_trades", DEFAULT_CHANNEL_PRUNE_MIN_TRADES),
             channel_prune_min_win_rate=_num(g, "channel_prune_min_win_rate", DEFAULT_CHANNEL_PRUNE_MIN_WIN_RATE),
             channel_prune_max_pnl=_num(g, "channel_prune_max_pnl", DEFAULT_CHANNEL_PRUNE_MAX_PNL),
+            buy_risk_factor=_num(g, "buy_risk_factor", 1.0),
+            sell_risk_factor=_num(g, "sell_risk_factor", 1.0),
             )
 
         pos = raw["position"]
@@ -388,6 +399,13 @@ def load_engine_cfg(path: Path = DEFAULT_CONFIG_PATH) -> EngineCfg:
         sl_buffer_min_points=_num(e, "sl_buffer_min_points", defaults.sl_buffer_min_points),
         consensus_trend_strength_min=_num(e, "consensus_trend_strength_min", defaults.consensus_trend_strength_min),
         counter_h4_veto=bool(e.get("counter_h4_veto", defaults.counter_h4_veto)),
+        require_sweep_confirm=bool(e.get("require_sweep_confirm", defaults.require_sweep_confirm)),
+        require_h1_align=bool(e.get("require_h1_align", defaults.require_h1_align)),
+        sweep_reversal_enabled=bool(e.get("sweep_reversal_enabled", defaults.sweep_reversal_enabled)),
+        sweep_max_fib_buy=_num(e, "sweep_max_fib_buy", defaults.sweep_max_fib_buy),
+        sweep_tp_rr_mult=_num(e, "sweep_tp_rr_mult", defaults.sweep_tp_rr_mult),
+        fvg_min_height_atr=_num(e, "fvg_min_height_atr", defaults.fvg_min_height_atr),
+        fvg_h1_confluence=bool(e.get("fvg_h1_confluence", defaults.fvg_h1_confluence)),
         qml_retest_atr_mult=_num(e, "qml_retest_atr_mult", defaults.qml_retest_atr_mult),
         thrust_body_atr_mult=_num(e, "thrust_body_atr_mult", defaults.thrust_body_atr_mult),
         thrust_wick_range_frac=_num(e, "thrust_wick_range_frac", defaults.thrust_wick_range_frac),

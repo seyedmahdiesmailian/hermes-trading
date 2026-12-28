@@ -376,9 +376,27 @@ class Engine:
         h4_candles: Optional[list[Candle]] = None,
         enable_judas: bool = True,
     ) -> Optional[Plan]:
-        """پوشش نازک: هستهٔ ساخت پلن + وتوی خلاف‌روند H4 (b270)."""
+        """پوشش نازک: هستهٔ ساخت پلن + دروازه‌های اختیاری رژیم/تأیید (b270/b271)."""
         plan = self._plan_from_smc_core(candles, view, h1_candles, timeframe, h4_candles, enable_judas)
-        if plan is None or not ENGINE_CFG.counter_h4_veto:
+        if plan is None:
+            return plan
+
+        # b271: تأیید شکار نقدینگی (Liquidity Sweep) هم‌جهت با پلن
+        if ENGINE_CFG.require_sweep_confirm:
+            sw = getattr(getattr(view, "smc", None), "sweep", None)
+            want = "LOW" if plan.side == Side.BUY else "HIGH"
+            if sw is None or not sw.swept or sw.side != want:
+                log.info("ستاپ SMC رد شد: تأیید شکار نقدینگی موجود نیست (side=%s)", plan.side.value)
+                return None
+
+        # b271: هم‌جهتی با روند H1
+        if ENGINE_CFG.require_h1_align:
+            h1b = _h1_bias(h1_candles)
+            if (plan.side == Side.BUY and h1b == "BEARISH") or (plan.side == Side.SELL and h1b == "BULLISH"):
+                log.info("ستاپ SMC رد شد: خلاف روند H1 (side=%s h1=%s)", plan.side.value, h1b)
+                return None
+
+        if not ENGINE_CFG.counter_h4_veto:
             return plan
         bias = getattr(view, "h4_bias", "NEUTRAL")
         if bias == "NEUTRAL" and h4_candles and len(h4_candles) >= 20:
@@ -765,6 +783,14 @@ class Engine:
                 allow_sell_fvg = (is_overall_bearish or (view.is_trending and view.trend == "bearish" and h1_bias != "BULLISH")) or smc.zone == ZoneType.PREMIUM
 
                 if fvg.fvg_type.value == "BULLISH" and allow_buy_fvg:
+                    # b271: فیلتر کیفیت گپ — حداقل ارتفاع و هم‌گرایی H1
+                    if (fvg.top - fvg.bottom) < view.atr * ENGINE_CFG.fvg_min_height_atr:
+                        log.info("ستاپ FVG رد شد: ارتفاع گپ کمتر از %.2f×ATR", ENGINE_CFG.fvg_min_height_atr)
+                        continue
+                    if ENGINE_CFG.fvg_h1_confluence and not _zone_overlaps(
+                            _h1_fvg_zones(h1_candles), "BULLISH", fvg.bottom, fvg.top):
+                        log.info("ستاپ FVG رد شد: بدون هم‌گرایی گپ H1")
+                        continue
                     if is_overall_bearish or h1_bias == "BEARISH" or view.trend == "bearish" or smc.bias == "bearish":
                         log.info("ستاپ SMC رد شد: خرید FVG در تضاد با روند نزولی بازار")
                         continue
@@ -800,6 +826,14 @@ class Engine:
                             )
 
                 elif fvg.fvg_type.value == "BEARISH" and allow_sell_fvg:
+                    # b271: فیلتر کیفیت گپ — حداقل ارتفاع و هم‌گرایی H1
+                    if (fvg.top - fvg.bottom) < view.atr * ENGINE_CFG.fvg_min_height_atr:
+                        log.info("ستاپ FVG رد شد: ارتفاع گپ کمتر از %.2f×ATR", ENGINE_CFG.fvg_min_height_atr)
+                        continue
+                    if ENGINE_CFG.fvg_h1_confluence and not _zone_overlaps(
+                            _h1_fvg_zones(h1_candles), "BEARISH", fvg.bottom, fvg.top):
+                        log.info("ستاپ FVG رد شد: بدون هم‌گرایی گپ H1")
+                        continue
                     if is_overall_bullish or h1_bias == "BULLISH" or view.trend == "bullish" or smc.bias == "bullish":
                         log.info("ستاپ SMC رد شد: فروش FVG در تضاد با روند صعودی بازار")
                         continue
@@ -834,6 +868,60 @@ class Engine:
                                 confidence=0.90,
                                 reasoning=f"SMC Bearish FVG: تست عدم تعادل نقدینگی [{fvg.bottom:,.2f} - {fvg.top:,.2f}] در محدوده {zone_desc}",
                             )
+
+        # ── ۵. خانوادهٔ جدید (b271): بازگشت پس از شکار نقدینگی (Liquidity Sweep Reversal) ──
+        if ENGINE_CFG.sweep_reversal_enabled:
+            sw = getattr(smc, "sweep", None)
+            if sw is not None and getattr(sw, "swept", False) and sw.level > 0:
+                sw_min_stop = round(view.atr * ENGINE_CFG.smc_min_stop_atr_mult, 2)
+                sw_max_stop = round(view.atr * ENGINE_CFG.smc_max_stop_atr_mult, 2)
+                sw_fib = ENGINE_CFG.sweep_max_fib_buy
+                if (sw.side == "LOW" and smc.fib_level <= sw_fib and h1_bias != "BEARISH"
+                        and not (is_overall_bearish and view.trend_strength >= 0.5)):
+                    sl = round(min(candles[-1].low, sw.level) - sl_buf_buy, 2)
+                    if (entry - sl) < sw_min_stop:
+                        sl = round(entry - sw_min_stop, 2)
+                    if (entry - sl) <= sw_max_stop:
+                        tp = round(entry + (entry - sl) * ENGINE_CFG.sweep_tp_rr_mult, 2)
+                        rr = round(abs(tp - entry) / max(0.1, abs(entry - sl)), 2)
+                        return Plan(
+                            plan_id=f"smc-sweep-{int(candles[-1].time)}",
+                            symbol="XAUUSD",
+                            side=Side.BUY,
+                            entry_price=round(entry, 2),
+                            stop_loss=sl,
+                            take_profit=tp,
+                            volume=0.0,
+                            grade=SetupGrade.B,
+                            source="smc_sweep",
+                            timeframe=timeframe,
+                            rr=rr,
+                            confidence=0.72,
+                            reasoning=f"SMC Liquidity Sweep Reversal: شکار کف {sw.level:,.2f} و بازگشت قیمت در ناحیهٔ تخفیف (Fib {smc.fib_level:.2f})",
+                        )
+                elif (sw.side == "HIGH" and smc.fib_level >= (1.0 - sw_fib) and h1_bias != "BULLISH"
+                        and not (is_overall_bullish and view.trend_strength >= 0.5)):
+                    sl = round(max(candles[-1].high, sw.level) + sl_buf_sell, 2)
+                    if (sl - entry) < sw_min_stop:
+                        sl = round(entry + sw_min_stop, 2)
+                    if (sl - entry) <= sw_max_stop:
+                        tp = round(entry - (sl - entry) * ENGINE_CFG.sweep_tp_rr_mult, 2)
+                        rr = round(abs(entry - tp) / max(0.1, abs(sl - entry)), 2)
+                        return Plan(
+                            plan_id=f"smc-sweep-{int(candles[-1].time)}",
+                            symbol="XAUUSD",
+                            side=Side.SELL,
+                            entry_price=round(entry, 2),
+                            stop_loss=sl,
+                            take_profit=tp,
+                            volume=0.0,
+                            grade=SetupGrade.B,
+                            source="smc_sweep",
+                            timeframe=timeframe,
+                            rr=rr,
+                            confidence=0.72,
+                            reasoning=f"SMC Liquidity Sweep Reversal: شکار سقف {sw.level:,.2f} و بازگشت قیمت در ناحیهٔ پرمیوم (Fib {smc.fib_level:.2f})",
+                        )
 
         return None
 
@@ -1152,6 +1240,43 @@ def _ema(values: list[float], period: int) -> float:
     for v in values[1:]:
         ema = v * k + ema * (1 - k)
     return ema
+
+
+def _h1_fvg_zones(h1_candles: Optional[list[Candle]], lookback: int = 40) -> list[tuple[float, float, str]]:
+    """گپ‌های ارزش منصفانهٔ H1 در N کندل آخر: [(top, bottom, جهت)] — b271 (هم‌گرایی چند تایم‌فریمی)."""
+    if not h1_candles or len(h1_candles) < 3:
+        return []
+    cs = h1_candles[-lookback:]
+    zones: list[tuple[float, float, str]] = []
+    for i in range(2, len(cs)):
+        a, c = cs[i - 2], cs[i]
+        if c.low > a.high:
+            zones.append((c.low, a.high, "BULLISH"))
+        elif c.high < a.low:
+            zones.append((a.low, c.high, "BEARISH"))
+    return zones
+
+
+def _zone_overlaps(zones: list[tuple[float, float, str]], direction: str, bottom: float, top: float) -> bool:
+    """آیا گپ M15 با یکی از گپ‌های H1 هم‌جهت هم‌پوشانی دارد؟"""
+    for zt, zb, zd in zones:
+        if zd == direction and zb <= top and zt >= bottom:
+            return True
+    return False
+
+
+def _h1_bias(h1_candles: Optional[list[Candle]]) -> str:
+    """جهت روند H1 — همان قاعدهٔ استفاده‌شده در هستهٔ ساخت ستاپ (b271، فقط برای دروازه‌ها)."""
+    if not h1_candles or len(h1_candles) < 30:
+        return "NEUTRAL"
+    cl = [c.close for c in h1_candles]
+    e20, e50 = _ema(cl, 20), _ema(cl, 50)
+    e20_prev = _ema(cl[:-3], 20)
+    if (cl[-1] > max(e20, e50) and e20 >= e20_prev) or (cl[-1] > e20 > e50):
+        return "BULLISH"
+    if (cl[-1] < min(e20, e50) and e20 <= e20_prev) or (cl[-1] < e20 < e50):
+        return "BEARISH"
+    return "NEUTRAL"
 
 
 def _atr(candles: list[Candle], period: int = 14) -> float:
