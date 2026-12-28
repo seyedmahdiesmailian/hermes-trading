@@ -408,6 +408,8 @@ class HermesDaemon:
         self.led.prune_expired_watchlist(now_ts)
         active_wl = self.led.get_active_watchlist(self.cfg.symbol)
         last_loss = max(self.led.get_last_loss_time(), self._last_loss_time)
+        consec_losses = self.led.get_today_consecutive_losses()
+        last_loss_family = self.led.get_last_loss_family()
         decision = decide_entry(
             eng=self.eng,
             view=view,
@@ -421,6 +423,8 @@ class HermesDaemon:
             h1_candles=h1_candles,
             h4_candles=h4_candles,
             last_loss_ts=last_loss,
+            consecutive_losses=consec_losses,
+            last_loss_family=last_loss_family,
             log_sink=lambda fmt, args: log.info(fmt, *args),
         )
 
@@ -484,6 +488,7 @@ class HermesDaemon:
             learning_min_rr=float(self.led.get_param("min_rr", "0") or 0),
             learning_min_grade=self.led.get_param("min_grade", ""),
             last_loss_ts=last_loss,
+            last_loss_family=self.led.get_last_loss_family(),
             channel_stats=ch_stats,
             weekly_pnl=weekly_pnl,
             consecutive_losses=consecutive_losses,

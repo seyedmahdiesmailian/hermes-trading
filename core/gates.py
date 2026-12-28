@@ -53,13 +53,18 @@ _FAMILY_PREFIXES = (
 )
 
 
-def _plan_family(plan) -> str:
-    """خانوادهٔ ستاپ از روی plan_id (b273)."""
-    pid = getattr(plan, "plan_id", "") or ""
+def family_of_id(plan_id: str) -> str:
+    """خانوادهٔ ستاپ از روی plan_id (b273/b276)."""
+    pid = plan_id or ""
     for p in _FAMILY_PREFIXES:
         if pid.startswith(p):
             return p
     return "other"
+
+
+def _plan_family(plan) -> str:
+    """خانوادهٔ ستاپ از روی plan_id (b273)."""
+    return family_of_id(getattr(plan, "plan_id", "") or "")
 
 
 CONTRACT_SIZE = Decimal(INSTRUMENT_CFG.contract_size)
@@ -80,6 +85,37 @@ class GuardOutcome:
     def __repr__(self) -> str:
         v = "✅" if self.allowed else "🚫"
         return f"Guard {v} vol={self.volume:.2f} {self.reasons}"
+
+
+def cooldown_block(
+    gates_cfg, last_loss_ts: float, now_ts: float, consecutive_losses: int = 0,
+    last_loss_family: str = "", family: str = ""
+) -> tuple[bool, int, float]:
+    """b276: تنها منبع حقیقت قفل استراحت پس از استاپ — برای gates و decide.
+
+    خروجی: (فعال؟, دقیقهٔ باقی‌مانده, ضریب ریسک ورود مجدد)
+    - `cooldown_after_consecutive`: قفل فقط وقتی باخت‌های متوالی امروز به این عدد برسد
+      (۱ = رفتار قبلی: بعد از هر باخت).
+    - `cooldown_risk_factor`: ۰ = بستن کامل؛ >۰ = ورود مجدد با ریسک کوچک‌تر (ضریب).
+    """
+    cd_min = getattr(gates_cfg, "loss_cooldown_minutes", DEFAULT_LOSS_COOLDOWN_MINUTES)
+    cooldown_s = cd_min * 60
+    active = last_loss_ts > 0 and 0 <= (now_ts - last_loss_ts) < cooldown_s
+    cd_after = int(getattr(gates_cfg, "cooldown_after_consecutive", 1) or 1)
+    # معافیت فقط با شمارش معتبر (۰ = نامعلوم → قفل سر جایش می‌ماند، fail-closed)
+    if active and 0 < int(consecutive_losses) < cd_after:
+        active = False
+    # b276: دامنهٔ قفل — «family» یعنی فقط همان خانوادهٔ باخته قفل است (هم‌بستگی درون‌خانواده)
+    if active and str(getattr(gates_cfg, "cooldown_scope", "global") or "global") == "family":
+        if last_loss_family and family and family != last_loss_family:
+            active = False
+    if not active:
+        return False, 0, 1.0
+    rem_m = int(round((cooldown_s - (now_ts - last_loss_ts)) / 60))
+    cd_risk = float(getattr(gates_cfg, "cooldown_risk_factor", 0.0) or 0.0)
+    if cd_risk > 0.0:
+        return True, rem_m, cd_risk
+    return True, rem_m, 0.0
 
 
 class GatesEngine:
@@ -107,6 +143,7 @@ class GatesEngine:
         learning_min_grade: str = "",
         last_loss_ts: float = 0.0,
         now_ts: float = 0.0,
+        last_loss_family: str = "",
         channel_stats: dict | None = None,
         weekly_pnl: float = 0.0,
         consecutive_losses: int = 0,
@@ -117,12 +154,15 @@ class GatesEngine:
         """
         reasons: list[str] = []
 
-        # ۰) قفل استراحت پس از استاپ (Loss Cooldown Circuit)
-        cooldown_s = getattr(self._g, "loss_cooldown_minutes", DEFAULT_LOSS_COOLDOWN_MINUTES) * 60
+        # ۰) قفل استراحت پس از استاپ (Loss Cooldown Circuit) — b276: منطق مشترک در cooldown_block
         now = now_ts or time.time()
-        if last_loss_ts > 0 and 0 <= (now - last_loss_ts) < cooldown_s:
-            rem_m = int(round((cooldown_s - (now - last_loss_ts)) / 60))
-            reasons.append(f"loss_cooldown({rem_m}m_left)")
+        cd_on, cd_rem_m, cd_risk = cooldown_block(
+            self._g, last_loss_ts, now, consecutive_losses,
+            last_loss_family=last_loss_family, family=_plan_family(plan),
+        )
+        cooldown_factor = cd_risk if cd_risk > 0.0 else 1.0
+        if cd_on and cd_risk <= 0.0:
+            reasons.append(f"loss_cooldown({cd_rem_m}m_left)")
 
         # ۰.الف) سقف باخت‌های متوالی روزانه (Consecutive Losses Circuit Breaker)
         max_losses = getattr(self._g, "max_consecutive_losses", DEFAULT_MAX_CONSECUTIVE_LOSSES)
@@ -253,7 +293,8 @@ class GatesEngine:
 
         # ── مجاز → محاسبه حجم بر اساس ریسک ───────────
         volume = self._size_position(plan, account, daily_pnl=daily_pnl, weekly_pnl=weekly_pnl,
-                                     consecutive_losses=consecutive_losses)
+                                     consecutive_losses=consecutive_losses,
+                                     cooldown_factor=cooldown_factor)
         if volume <= 0:
             return GuardOutcome(allowed=False, reasons=["size_failed"])
 
@@ -264,7 +305,7 @@ class GatesEngine:
 
     def _size_position(
         self, plan: Plan, account: AccountState | None, daily_pnl: float = 0.0, weekly_pnl: float = 0.0,
-        consecutive_losses: int = 0
+        consecutive_losses: int = 0, cooldown_factor: float = 1.0
     ) -> float:
         """حجم بر اساس درصد ریسک: risk = equity × risk% / فاصله SL.
 
@@ -292,6 +333,10 @@ class GatesEngine:
             ls_after = getattr(self._g, "loss_streak_after", 0)
             if ls_after > 0 and consecutive_losses >= ls_after:
                 eff_risk *= getattr(self._g, "loss_streak_factor", 0.5)
+
+            # b276: ورود مجدد در قفل استراحت با ریسک کوچک‌تر (به‌جای بستن کامل)
+            if cooldown_factor != 1.0:
+                eff_risk *= cooldown_factor
 
             # مقیاس‌پذیری دفاعی دراودان (DEFCON Drawdown Sizing)
             if account and account.balance > 0 and daily_pnl < 0:

@@ -2771,6 +2771,68 @@ class TestWatchlistEngine:
         assert any("consecutive_losses" in r for r in outcome_denied.reasons)
 
 
+class TestB276CooldownWaivers:
+    """b276: معافیت‌های قفل استراحت — شمارش باخت متوالی، ریسک کوچک‌تر، دامنهٔ خانوادگی."""
+
+    @staticmethod
+    def _plan(pid: str = "smc-fvg-1"):
+        from core.entities import Plan, Side, SetupGrade
+        return Plan(
+            plan_id=pid, symbol="XAUUSD", side=Side.SELL,
+            entry_price=2000.0, stop_loss=2010.0, take_profit=1970.0,
+            volume=0.0, grade=SetupGrade.A, source="smc_fvg", timeframe="M15",
+            rr=3.0, confidence=0.9,
+        )
+
+    def _gates(self, **kw):
+        import dataclasses
+        from core.params import load_config
+        from core.gates import GatesEngine
+        cfg = load_config()
+        return GatesEngine(dataclasses.replace(cfg.gates, **kw))
+
+    def _eval(self, ge, plan=None, cl=0, family="", now=None):
+        from core.entities import AccountState
+        now = now or GATE_TEST_CLOCK_TS
+        acc = AccountState(balance=10000.0, equity=10000.0, margin=0.0, margin_free=10000.0)
+        return ge.evaluate(
+            plan or self._plan(), acc, [], 0, 0.0, atr=5.0, spread=0.1,
+            last_loss_ts=now - 600, now_ts=now, consecutive_losses=cl, last_loss_family=family,
+        )
+
+    def test_default_still_blocks(self):
+        r = self._eval(self._gates(), cl=1)
+        assert r.allowed is False and any("loss_cooldown" in x for x in r.reasons)
+
+    def test_unknown_streak_stays_blocked_fail_closed(self):
+        # cl=0 یعنی شمارش نامعلوم → قفل باید سر جایش بماند (حتی با آستانهٔ ۲)
+        ge = self._gates(cooldown_after_consecutive=2)
+        r = self._eval(ge, cl=0)
+        assert r.allowed is False
+
+    def test_after_consecutive_two_waives_single_loss(self):
+        ge = self._gates(cooldown_after_consecutive=2)
+        assert self._eval(ge, cl=1).allowed is True
+        assert self._eval(ge, cl=2).allowed is False
+
+    def test_risk_factor_allows_smaller_size(self):
+        full = self._eval(self._gates(loss_cooldown_minutes=0), cl=1)
+        assert full.allowed is True
+        r = self._eval(self._gates(cooldown_risk_factor=0.5), cl=1)
+        assert r.allowed is True
+        assert r.volume == pytest.approx(full.volume * 0.5, rel=0.05)
+
+    def test_family_scope_only_locks_same_family(self):
+        ge = self._gates(cooldown_scope="family")
+        # خانوادهٔ باخته smc-fvg است: پلن smc-ob آزاد، پلن smc-fvg قفل
+        assert self._eval(ge, plan=self._plan("smc-ob-9"), cl=1, family="smc-fvg").allowed is True
+        assert self._eval(ge, plan=self._plan("smc-fvg-2"), cl=1, family="smc-fvg").allowed is False
+
+    def test_family_scope_unknown_family_stays_blocked(self):
+        ge = self._gates(cooldown_scope="family")
+        assert self._eval(ge, plan=self._plan("smc-ob-9"), cl=1, family="").allowed is False
+
+
 class TestB275TakeProfitModes:
     """b275: حالت‌های تعیین تارگت — rr (پیش‌فرض) / structure / structure_far / atr."""
 

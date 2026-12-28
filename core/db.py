@@ -413,6 +413,19 @@ class Ledger:
         ).fetchone()
         return float(row["last_loss"]) if row and row["last_loss"] else 0.0
 
+    def get_last_loss_family(self) -> str:
+        """b276: خانوادهٔ ستاپ آخرین معاملهٔ زیان‌ده (برای قفل استراحت خانوادگی)."""
+        try:
+            row = self._con.execute(
+                "SELECT plan_id FROM trades WHERE pnl < 0 ORDER BY closed_at DESC LIMIT 1"
+            ).fetchone()
+        except Exception:
+            return ""
+        if not row or not row["plan_id"]:
+            return ""
+        from core.gates import family_of_id
+        return family_of_id(row["plan_id"])
+
     def get_today_consecutive_losses(self, now_ts: float | None = None) -> int:
         """تعداد باخت‌های متوالی امروز (UTC) جهت محافظت از سرمایه و اعمال circuit breaker."""
         now = datetime.fromtimestamp(now_ts or time.time(), timezone.utc)

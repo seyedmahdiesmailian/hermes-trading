@@ -42,7 +42,10 @@ gates:
   buy_risk_factor: 0.5                  # b271: خریدها انتظار ریاضی ~صفر دارند (IS +۴$/ترید، OOS −۳$/ترید) → نصف ریسک
   sell_risk_factor: 1.0
   loss_streak_after: 1                  # b272: بعد از هر باخت، ریسک معاملهٔ بعدی کم می‌شود (PF هر دو نیمه بالاتر)
-  loss_streak_factor: 0.6               # b272: ضریب ریسک در حالت ترمز — IS +333$، DD 21.7→19.8٪، OOS PF 1.41→1.42
+  loss_streak_factor: 0.6               # b272: ضریب ریسک در حالت ترمز
+  cooldown_after_consecutive: 1         # b276: قفل استراحت فقط بعد از این تعداد باخت متوالی (۱=رفتار قبلی)
+  cooldown_risk_factor: 0.0             # b276: ۰=بستن کامل در قفل استراحت | >۰=ورود مجدد با ضریب ریسک
+  cooldown_scope: global                # b276: global = قفل روی همهٔ ستاپ‌ها | family = فقط خانوادهٔ باخته — IS +333$، DD 21.7→19.8٪، OOS PF 1.41→1.42
   # b273: وتوی خانوادهٔ ستاپ — "smc-ob" کل خانواده، "smc-ob/BUY" فقط یک سمت
   disabled_families: ["smc-ob/BUY"]     # b273: خریدهای Order Block در هر دو نیمه ضررده بودند (IS −۴۹۰$/۲۳ ترید، OOS −۱۱۹$/۷)
 

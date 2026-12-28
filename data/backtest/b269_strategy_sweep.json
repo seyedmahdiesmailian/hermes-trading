@@ -1,51 +1,51 @@
 {
- "generated_at": "2026-12-28T04:46:40.828452+00:00",
+ "generated_at": "2026-12-28T09:35:18.545412+00:00",
  "runs": {
   "orig_pre_b268": {
    "IS": {
     "n": 229,
-    "win_rate": 52.0,
-    "pnl": 838.54,
-    "exp_per_trade": 3.66,
-    "R_per_trade": 0.048,
+    "win_rate": 51.1,
+    "pnl": 1119.96,
+    "exp_per_trade": 4.89,
+    "R_per_trade": 0.081,
     "avg_win_R": 1.35,
-    "avg_loss": 76.7,
+    "avg_loss": 60.51,
     "CI95_exp": [
-     -8.31,
-     15.66
+     -5.59,
+     15.67
     ],
-    "max_dd": -1565.32,
+    "max_dd": -1292.21,
     "monthly": {
      "2026-02": [
-      -20.8,
+      30.2,
       3
      ],
      "2026-03": [
-      -816.0,
+      -766.8,
       44
      ],
      "2026-04": [
-      -52.0,
+      16.0,
       25
      ],
      "2026-05": [
-      -54.7,
+      206.8,
       36
      ],
      "2026-06": [
-      143.4,
+      157.3,
       26
      ],
      "2026-07": [
-      570.1,
+      603.6,
       25
      ],
      "2026-08": [
-      -302.0,
+      -383.5,
       38
      ],
      "2026-09": [
-      1370.6,
+      1256.4,
       32
      ]
     }
@@ -53,31 +53,31 @@
    "OOS": {
     "n": 103,
     "win_rate": 52.4,
-    "pnl": 19.91,
-    "exp_per_trade": 0.19,
-    "R_per_trade": 0.002,
+    "pnl": 290.33,
+    "exp_per_trade": 2.82,
+    "R_per_trade": 0.04,
     "avg_win_R": 1.41,
-    "avg_loss": 101.89,
+    "avg_loss": 71.34,
     "CI95_exp": [
-     -20.18,
-     21.35
+     -13.22,
+     19.18
     ],
-    "max_dd": -1094.77,
+    "max_dd": -671.39,
     "monthly": {
      "2026-09": [
-      135.8,
+      62.4,
       2
      ],
      "2026-10": [
-      304.8,
+      304.3,
       46
      ],
      "2026-11": [
-      430.0,
+      510.0,
       24
      ],
      "2026-12": [
-      -850.7,
+      -586.3,
       31
      ]
     }
@@ -85,81 +85,81 @@
   },
   "b268": {
    "IS": {
-    "n": 223,
-    "win_rate": 55.2,
-    "pnl": 2217.48,
-    "exp_per_trade": 9.94,
-    "R_per_trade": 0.101,
-    "avg_win_R": 1.8,
-    "avg_loss": 98.18,
+    "n": 224,
+    "win_rate": 54.9,
+    "pnl": 3133.38,
+    "exp_per_trade": 13.99,
+    "R_per_trade": 0.187,
+    "avg_win_R": 1.89,
+    "avg_loss": 74.75,
     "CI95_exp": [
-     -4.48,
-     24.24
+     0.97,
+     26.76
     ],
-    "max_dd": -1225.21,
+    "max_dd": -1149.49,
     "monthly": {
      "2026-02": [
-      71.3,
-      3
+      114.0,
+      4
      ],
      "2026-03": [
-      -55.1,
+      -112.7,
       44
      ],
      "2026-04": [
-      163.0,
+      160.4,
       27
      ],
      "2026-05": [
-      -89.7,
+      362.9,
       33
      ],
      "2026-06": [
-      288.0,
+      171.2,
       24
      ],
      "2026-07": [
-      1041.9,
+      1071.1,
       24
      ],
      "2026-08": [
-      -642.2,
-      36
+      -517.9,
+      35
      ],
      "2026-09": [
-      1440.2,
-      32
+      1884.3,
+      33
      ]
     }
    },
    "OOS": {
-    "n": 99,
-    "win_rate": 54.5,
-    "pnl": 453.54,
-    "exp_per_trade": 4.58,
-    "R_per_trade": 0.045,
-    "avg_win_R": 1.57,
-    "avg_loss": 102.06,
+    "n": 100,
+    "win_rate": 55.0,
+    "pnl": 721.56,
+    "exp_per_trade": 7.22,
+    "R_per_trade": 0.108,
+    "avg_win_R": 1.63,
+    "avg_loss": 67.09,
     "CI95_exp": [
-     -16.36,
-     26.15
+     -8.37,
+     23.05
     ],
-    "max_dd": -580.8,
+    "max_dd": -457.37,
     "monthly": {
      "2026-09": [
-      135.8,
+      62.4,
       2
      ],
      "2026-10": [
-      112.5,
-      42
+      75.7,
+      41
      ],
      "2026-11": [
-      520.1,
-      25
+      878.3,
+      27
      ],
      "2026-12": [
-      -314.8,
+      -294.8,
       30
      ]
     }
@@ -167,81 +167,81 @@
   },
   "b268_b269": {
    "IS": {
-    "n": 221,
-    "win_rate": 54.8,
-    "pnl": 2979.45,
-    "exp_per_trade": 13.48,
-    "R_per_trade": 0.135,
-    "avg_win_R": 1.82,
-    "avg_loss": 99.52,
+    "n": 222,
+    "win_rate": 54.5,
+    "pnl": 3508.09,
+    "exp_per_trade": 15.8,
+    "R_per_trade": 0.211,
+    "avg_win_R": 1.93,
+    "avg_loss": 75.06,
     "CI95_exp": [
-     -1.96,
-     29.85
+     2.88,
+     29.2
     ],
-    "max_dd": -1158.64,
+    "max_dd": -1085.37,
     "monthly": {
      "2026-02": [
-      71.7,
-      4
+      114.2,
+      5
      ],
      "2026-03": [
-      -152.9,
+      -70.1,
       41
      ],
      "2026-04": [
-      222.1,
+      266.5,
       27
      ],
      "2026-05": [
-      -6.5,
+      187.9,
       36
      ],
      "2026-06": [
-      565.1,
+      392.5,
       24
      ],
      "2026-07": [
-      1052.0,
+      1008.0,
       22
      ],
      "2026-08": [
-      -454.7,
-      35
+      -335.0,
+      34
      ],
      "2026-09": [
-      1682.8,
-      32
+      1944.1,
+      33
      ]
     }
    },
    "OOS": {
-    "n": 98,
-    "win_rate": 58.2,
-    "pnl": 1169.1,
-    "exp_per_trade": 11.93,
-    "R_per_trade": 0.109,
-    "avg_win_R": 1.59,
-    "avg_loss": 109.62,
+    "n": 99,
+    "win_rate": 58.6,
+    "pnl": 1266.11,
+    "exp_per_trade": 12.79,
+    "R_per_trade": 0.176,
+    "avg_win_R": 1.65,
+    "avg_loss": 72.86,
     "CI95_exp": [
-     -10.25,
-     35.29
+     -3.3,
+     29.05
     ],
-    "max_dd": -493.91,
+    "max_dd": -459.07,
     "monthly": {
      "2026-09": [
-      108.3,
+      48.6,
       3
      ],
      "2026-10": [
-      524.5,
-      43
+      399.7,
+      42
      ],
      "2026-11": [
-      867.4,
-      23
+      1093.7,
+      25
      ],
      "2026-12": [
-      -331.0,
+      -275.9,
       29
      ]
     }
@@ -275,6 +275,67 @@
    "RANK b269_base                          IS pnl= 2979.45 n=221 win=3/3 worst=    38.7 | OOS pnl= 1169.10 n= 98 win=2/3 worst=  -165.3",
    "RANK h4veto_ON                          IS pnl= 2486.13 n=194 win=3/3 worst=   125.5 | OOS pnl=  856.74 n= 87 win=2/3 worst=  -122.5"
   ],
+  "sweep12.log": [
+   "RANK b271_base                          IS pnl= 2979.45 n=221 win=3/3 worst=    38.7 | OOS pnl= 1169.10 n= 98 win=2/3 worst=  -165.3",
+   "RANK sweep_confirm                      IS pnl= 1252.63 n= 63 win=2/3 worst=  -207.1 | OOS pnl= -358.41 n= 25 win=0/3 worst=  -172.3",
+   "RANK h1_align                           IS pnl= 2979.45 n=221 win=3/3 worst=    38.7 | OOS pnl= 1169.10 n= 98 win=2/3 worst=  -165.3",
+   "RANK sweep_family                       IS pnl=  850.68 n=303 win=2/3 worst=  -673.8 | OOS pnl=  888.27 n=139 win=3/3 worst=   177.7",
+   "RANK sweep_family_fib35                 IS pnl= 2584.89 n=266 win=3/3 worst=    40.7 | OOS pnl= 1106.29 n=117 win=3/3 worst=   163.3",
+   "RANK sweep_family_tp20                  IS pnl=  704.14 n=297 win=2/3 worst=  -680.5 | OOS pnl=  967.52 n=137 win=3/3 worst=   169.5",
+   "RANK sweep_plus_h1                      IS pnl=  850.68 n=303 win=2/3 worst=  -673.8 | OOS pnl=  888.27 n=139 win=3/3 worst=   177.7"
+  ],
+  "sweep13.log": [
+   "RANK b271_base                          IS pnl= 2979.45 n=221 win=3/3 worst=    38.7 | OOS pnl= 1169.10 n= 98 win=2/3 worst=  -165.3",
+   "RANK conc3                              IS pnl= 2979.45 n=221 win=3/3 worst=    38.7 | OOS pnl= 1169.10 n= 98 win=2/3 worst=  -165.3",
+   "RANK daily10                            IS pnl= 2979.45 n=221 win=3/3 worst=    38.7 | OOS pnl= 1169.10 n= 98 win=2/3 worst=  -165.3",
+   "RANK cool30                             IS pnl= 2219.10 n=223 win=2/3 worst=  -216.0 | OOS pnl= 1109.73 n= 99 win=2/3 worst=  -224.7",
+   "RANK capacity_combo                     IS pnl= 2219.10 n=223 win=2/3 worst=  -216.0 | OOS pnl= 1109.73 n= 99 win=2/3 worst=  -224.7",
+   "RANK conc4_daily12                      IS pnl= 2979.45 n=221 win=3/3 worst=    38.7 | OOS pnl= 1169.10 n= 98 win=2/3 worst=  -165.3"
+  ],
+  "sweep14.log": [
+   "RANK b271_base                          IS pnl= 2979.45 n=221 win=3/3 worst=    38.7 | OOS pnl= 1169.10 n= 98 win=2/3 worst=  -165.3",
+   "RANK fvg_hours_free                     IS pnl= 1798.84 n=264 win=2/3 worst=  -665.1 | OOS pnl=  567.89 n=110 win=2/3 worst=  -502.6",
+   "RANK fvg_killzone_6_16                  IS pnl=  292.03 n=187 win=2/3 worst=  -720.5 | OOS pnl=  843.93 n= 93 win=2/3 worst=  -116.1",
+   "RANK fvg_london_ny                      IS pnl=-1091.54 n=157 win=1/3 worst= -1273.9 | OOS pnl=  868.29 n= 81 win=2/3 worst=   -89.1",
+   "RANK fvg_block8                         IS pnl= 2764.48 n=216 win=3/3 worst=    79.7 | OOS pnl= 1169.10 n= 98 win=2/3 worst=  -165.3",
+   "RANK fvg_block12_15                     IS pnl= 2979.45 n=221 win=3/3 worst=    38.7 | OOS pnl= 1169.10 n= 98 win=2/3 worst=  -165.3"
+  ],
+  "sweep15.log": [
+   "RANK b271_base                          IS pnl= 2979.45 n=221 win=3/3 worst=    38.7 | OOS pnl= 1169.10 n= 98 win=2/3 worst=  -165.3",
+   "RANK fvg_h15                            IS pnl= 2220.38 n=217 win=3/3 worst=    53.8 | OOS pnl= 1169.10 n= 98 win=2/3 worst=  -165.3",
+   "RANK fvg_h25                            IS pnl= 2244.77 n=213 win=3/3 worst=    67.3 | OOS pnl=  838.14 n= 95 win=2/3 worst=  -117.9",
+   "RANK fvg_h1conf                         IS pnl= 2991.90 n=204 win=3/3 worst=   307.0 | OOS pnl=  981.52 n= 92 win=2/3 worst=  -227.1",
+   "RANK fvg_h1conf_h15                     IS pnl= 2270.21 n=200 win=3/3 worst=   223.3 | OOS pnl=  981.52 n= 92 win=2/3 worst=  -227.1"
+  ],
+  "sweep16.log": [
+   "RANK b271_base                          IS pnl= 2979.45 n=221 win=3/3 worst=    38.7 | OOS pnl= 1169.10 n= 98 win=2/3 worst=  -165.3",
+   "RANK buy_risk_0.5                       IS pnl= 2532.24 n=221 win=3/3 worst=   234.2 | OOS pnl= 1296.54 n= 98 win=2/3 worst=  -115.7",
+   "RANK buy_risk_0.0                       IS pnl= 2725.62 n=133 win=3/3 worst=   617.5 | OOS pnl= 1223.48 n= 53 win=2/3 worst=  -309.2",
+   "RANK buy0.5_sell1.25                    IS pnl= 2756.39 n=221 win=3/3 worst=   290.9 | OOS pnl= 1728.90 n= 98 win=2/3 worst=  -192.8",
+   "RANK buy0_sell1.25                      IS pnl= 3690.16 n=133 win=3/3 worst=   781.8 | OOS pnl= 1379.04 n= 53 win=2/3 worst=  -432.2"
+  ],
+  "sweep18.log": [
+   "RANK b272_base                          IS pnl= 2532.24 n=221 win=3/3 worst=   234.2 | OOS pnl= 1296.54 n= 98 win=2/3 worst=  -115.7",
+   "RANK partial_off                        IS pnl= 2772.39 n=167 win=3/3 worst=   407.8 | OOS pnl=  989.69 n= 75 win=3/3 worst=    88.1",
+   "RANK partial_1.0                        IS pnl= 2313.70 n=244 win=3/3 worst=   325.0 | OOS pnl= 1010.09 n=109 win=2/3 worst=  -147.7",
+   "RANK partial_2.0                        IS pnl= 2480.45 n=189 win=3/3 worst=   293.9 | OOS pnl=  998.24 n= 83 win=3/3 worst=    30.3",
+   "RANK partial_2.5                        IS pnl= 2858.16 n=176 win=3/3 worst=   410.1 | OOS pnl=  997.10 n= 76 win=3/3 worst=    88.1",
+   "RANK partial_pct_30                     IS pnl= 2463.07 n=221 win=3/3 worst=   325.2 | OOS pnl= 1152.86 n= 98 win=2/3 worst=   -76.9",
+   "RANK partial_pct_70                     IS pnl= 2250.05 n=221 win=3/3 worst=   180.3 | OOS pnl= 1349.05 n= 98 win=2/3 worst=  -174.7"
+  ],
+  "sweep19.log": [
+   "RANK b272_base                          IS pnl= 2532.24 n=221 win=3/3 worst=   234.2 | OOS pnl= 1296.54 n= 98 win=2/3 worst=  -115.7",
+   "RANK be_1.0                             IS pnl=  671.94 n=218 win=2/3 worst=  -145.5 | OOS pnl= 1080.24 n= 96 win=2/3 worst=  -335.1",
+   "RANK be_1.8                             IS pnl= 2246.85 n=221 win=3/3 worst=   266.8 | OOS pnl= 1171.61 n= 96 win=2/3 worst=  -184.1",
+   "RANK be_off                             IS pnl= 2246.85 n=221 win=3/3 worst=   266.8 | OOS pnl= 1171.61 n= 96 win=2/3 worst=  -184.1",
+   "RANK trail_1.0                          IS pnl= 1177.47 n=214 win=2/3 worst=   -92.2 | OOS pnl=  957.48 n= 95 win=2/3 worst=  -204.1",
+   "RANK trail_2.5                          IS pnl= 1860.01 n=217 win=3/3 worst=    91.7 | OOS pnl= 1067.31 n= 96 win=2/3 worst=  -239.2",
+   "RANK trail_off                          IS pnl= 1987.01 n=216 win=3/3 worst=    58.8 | OOS pnl= 1310.84 n= 96 win=2/3 worst=  -165.8",
+   "RANK trailatr_1.2                       IS pnl= 2532.24 n=221 win=3/3 worst=   234.2 | OOS pnl= 1296.54 n= 98 win=2/3 worst=  -115.7",
+   "RANK trailatr_3.0                       IS pnl= 2532.24 n=221 win=3/3 worst=   234.2 | OOS pnl= 1296.54 n= 98 win=2/3 worst=  -115.7",
+   "RANK hold_6                             IS pnl=  981.22 n=216 win=2/3 worst=  -359.8 | OOS pnl= 1381.67 n= 96 win=2/3 worst=   -58.8",
+   "RANK hold_48                            IS pnl= 2532.24 n=221 win=3/3 worst=   234.2 | OOS pnl= 1296.54 n= 98 win=2/3 worst=  -115.7"
+  ],
   "sweep2.log": [
    "RANK base                               IS pnl=  838.54 n=229 win=2/3 worst=  -974.0 | OOS pnl=   19.91 n=103 win=2/3 worst=  -854.4",
    "RANK be_1.2                             IS pnl= 1585.02 n=227 win=2/3 worst=  -902.4 | OOS pnl=  261.39 n=105 win=2/3 worst=  -576.0",
@@ -288,6 +349,48 @@
    "RANK be1.5_trail_start_2.0              IS pnl=  759.30 n=227 win=2/3 worst= -1021.8 | OOS pnl=  420.16 n=103 win=2/3 worst=  -488.6",
    "RANK be1.5_tight_off                    IS pnl= 1205.73 n=229 win=2/3 worst=  -953.1 | OOS pnl=  302.90 n=104 win=2/3 worst=  -612.1",
    "RANK be1.5_close_100                    IS pnl=  818.31 n=229 win=2/3 worst= -1140.6 | OOS pnl=  360.66 n=104 win=2/3 worst=  -690.0"
+  ],
+  "sweep20.log": [
+   "RANK b272_base                          IS pnl= 2532.24 n=221 win=3/3 worst=   234.2 | OOS pnl= 1296.54 n= 98 win=2/3 worst=  -115.7",
+   "RANK trailratio_0.3                     IS pnl= 2355.83 n=221 win=3/3 worst=   298.8 | OOS pnl= 1374.14 n= 98 win=2/3 worst=  -133.6",
+   "RANK trailratio_0.4                     IS pnl= 2214.68 n=221 win=3/3 worst=   206.1 | OOS pnl= 1359.18 n= 98 win=2/3 worst=  -103.0",
+   "RANK trailratio_0.65                    IS pnl= 2452.40 n=220 win=3/3 worst=   154.6 | OOS pnl= 1140.79 n= 98 win=2/3 worst=  -190.3",
+   "RANK trailratio_0.8                     IS pnl= 2437.84 n=220 win=3/3 worst=   174.3 | OOS pnl= 1272.30 n= 98 win=2/3 worst=  -143.4",
+   "RANK trail0.3_partial2.5                IS pnl= 2348.75 n=172 win=3/3 worst=   329.3 | OOS pnl= 1213.97 n= 76 win=2/3 worst=   -50.5",
+   "RANK trail0.4_partial2.5                IS pnl= 2321.63 n=175 win=3/3 worst=   312.6 | OOS pnl= 1178.70 n= 76 win=3/3 worst=    60.9"
+  ],
+  "sweep21.log": [
+   "RANK b272_base                          IS pnl= 2532.24 n=221 win=3/3 worst=   234.2 | OOS pnl= 1296.54 n= 98 win=2/3 worst=  -115.7",
+   "RANK maxstop_1.8                        IS pnl= 2268.12 n=230 win=2/3 worst=  -176.2 | OOS pnl= 1244.11 n=102 win=2/3 worst=  -175.0",
+   "RANK maxstop_2.2                        IS pnl= 2125.69 n=231 win=2/3 worst=  -176.2 | OOS pnl= 1247.41 n=102 win=2/3 worst=  -175.0",
+   "RANK minstop_0.9                        IS pnl= 1294.04 n= 69 win=3/3 worst=    53.1 | OOS pnl=    4.55 n= 26 win=1/3 worst=  -126.6",
+   "RANK tp_2.5                             IS pnl= 1856.48 n=213 win=3/3 worst=   101.5 | OOS pnl= 1188.91 n= 97 win=2/3 worst=  -156.0",
+   "RANK tp_3.5                             IS pnl= 3138.72 n=221 win=3/3 worst=   240.4 | OOS pnl= 1152.44 n= 99 win=2/3 worst=  -226.9",
+   "RANK tp_4.0                             IS pnl= 3175.02 n=222 win=3/3 worst=   216.8 | OOS pnl= 1316.41 n= 99 win=2/3 worst=  -194.9",
+   "RANK rtm_tp_2.5                         IS pnl= 2537.70 n=221 win=3/3 worst=   234.2 | OOS pnl= 1284.33 n= 97 win=2/3 worst=  -152.9",
+   "RANK rtm_stop_1.8                       IS pnl= 2666.99 n=219 win=3/3 worst=   234.0 | OOS pnl= 1091.47 n= 96 win=2/3 worst=  -173.0",
+   "RANK tp4_stop1.8                        IS pnl= 2776.53 n=231 win=2/3 worst=  -115.1 | OOS pnl= 1317.62 n=104 win=2/3 worst=  -262.9"
+  ],
+  "sweep23.log": [
+   "RANK tp4                                IS pnl= 3175.02 n=222 win=3/3 worst=   216.8 | OOS pnl= 1316.41 n= 99 win=2/3 worst=  -194.9",
+   "RANK tp4.5                              IS pnl= 2657.91 n=221 win=3/3 worst=    38.6 | OOS pnl= 1093.89 n= 99 win=2/3 worst=  -243.7",
+   "RANK tp5.0                              IS pnl= 2686.34 n=221 win=3/3 worst=    34.3 | OOS pnl= 1115.42 n= 99 win=2/3 worst=  -200.7",
+   "RANK tp4_rtm4                           IS pnl= 3058.92 n=223 win=3/3 worst=   216.8 | OOS pnl= 1210.12 n= 99 win=2/3 worst=  -267.1",
+   "RANK tp4_buy0.35                        IS pnl= 3231.45 n=222 win=3/3 worst=   343.8 | OOS pnl= 1149.98 n= 99 win=2/3 worst=  -256.2",
+   "RANK tp4_buy0.25                        IS pnl= 3193.79 n=222 win=3/3 worst=   435.2 | OOS pnl= 1141.95 n= 99 win=2/3 worst=  -266.0",
+   "RANK tp4_buy0.0                         IS pnl= 3218.48 n=135 win=3/3 worst=   599.6 | OOS pnl= 1008.31 n= 54 win=2/3 worst=  -407.1"
+  ],
+  "sweep24.log": [
+   "RANK tp4_base                           IS pnl= 3175.02 n=222 win=3/3 worst=   216.8 | OOS pnl= 1316.41 n= 99 win=2/3 worst=  -194.9",
+   "RANK depth_0.25                         IS pnl= 1866.64 n=203 win=3/3 worst=   273.0 | OOS pnl=  774.37 n= 93 win=2/3 worst=  -360.0",
+   "RANK depth_0.5                          IS pnl= 1258.12 n=179 win=3/3 worst=   143.5 | OOS pnl= 1079.88 n= 90 win=2/3 worst=  -379.3",
+   "RANK depth_0.75                         IS pnl= 1236.77 n=159 win=3/3 worst=    18.7 | OOS pnl=  326.02 n= 72 win=2/3 worst=  -254.2"
+  ],
+  "sweep26.log": [
+   "RANK tp4_base                           IS pnl= 3175.02 n=222 win=3/3 worst=   216.8 | OOS pnl= 1316.41 n= 99 win=2/3 worst=  -194.9",
+   "RANK ls_1_0.45                          IS pnl= 3551.38 n=222 win=3/3 worst=   241.3 | OOS pnl= 1242.83 n= 99 win=2/3 worst=  -207.4",
+   "RANK ls_1_0.6                           IS pnl= 3508.09 n=222 win=3/3 worst=   259.5 | OOS pnl= 1266.11 n= 99 win=2/3 worst=  -204.0",
+   "RANK ls_1_0.8                           IS pnl= 3319.79 n=222 win=3/3 worst=   215.5 | OOS pnl= 1246.50 n= 99 win=2/3 worst=  -210.4"
   ],
   "sweep3.log": [
    "RANK be1.3                              IS pnl= 1582.56 n=229 win=2/3 worst=  -902.4 | OOS pnl=  344.51 n=105 win=2/3 worst=  -634.8",

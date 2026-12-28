@@ -36,6 +36,7 @@ from datetime import datetime
 from typing import Callable, Optional
 
 from core.engine import Engine, MarketView
+from core.gates import cooldown_block
 from core.entities import (
     BrokerPosition,
     Candle,
@@ -182,6 +183,8 @@ def decide_entry(
     h1_candles: Optional[list[Candle]] = None,
     h4_candles: Optional[list[Candle]] = None,
     last_loss_ts: float = 0.0,
+    consecutive_losses: int = 0,
+    last_loss_family: str = "",
     engine_cfg: EngineCfg = ENGINE_CFG,
     log_sink: Optional[LogSink] = None,
 ) -> EntryDecision:
@@ -347,21 +350,33 @@ def decide_entry(
                 _log("سیگنال واچ‌لیست ابطال شد (لمس SL): %s", item["item_id"])
 
     # ── ۶) کول‌داون پس از ضرر (Loss Cooldown Circuit Breaker) ──
+    # b276: منطق مشترک با gates در cooldown_block — معافیت‌ها (باخت متوالی / ریسک کوچک‌تر) یک‌جا
     can_open_auto = (
         len(risky_positions) < cfg.gates.max_open_positions
         and len(positions) < max_concurrent
     )
-    loss_cd_s = getattr(
-        cfg.gates, "loss_cooldown_minutes", DEFAULT_LOSS_COOLDOWN_MINUTES
-    ) * 60
-    if last_loss_ts > 0 and 0 <= (now_ts - last_loss_ts) < loss_cd_s:
-        rem_m = int(round((loss_cd_s - (now_ts - last_loss_ts)) / 60))
-        d.cooldown_remaining_min = rem_m
+    cd_on, cd_rem_m, cd_risk = cooldown_block(cfg.gates, last_loss_ts, now_ts, consecutive_losses)
+    if cd_on and str(getattr(cfg.gates, "cooldown_scope", "global") or "global") == "family":
+        # b276: دامنهٔ خانوادگی — تحلیل ادامه دارد، دروازهٔ ریسک پلن هم‌خانواده را رد می‌کند
+        d.cooldown_remaining_min = cd_rem_m
         _log(
-            "کول‌داون فعال است (%d دقیقه باقی‌مانده) — تحلیل و ورود خودکار متوقف شد",
-            rem_m,
+            "کول‌داون خانوادگی فعال است (%d دقیقه) — خانوادهٔ %s قفل، بقیه آزاد",
+            cd_rem_m, last_loss_family or "?",
         )
-        auto_allowed = False
+    elif cd_on:
+        d.cooldown_remaining_min = cd_rem_m
+        if cd_risk <= 0.0:
+            _log(
+                "کول‌داون فعال است (%d دقیقه باقی‌مانده) — تحلیل و ورود خودکار متوقف شد",
+                cd_rem_m,
+            )
+            auto_allowed = False
+        else:
+            _log(
+                "کول‌داون فعال است (%d دقیقه) — ورود مجدد با ضریب ریسک %.2f مجاز است",
+                cd_rem_m,
+                cd_risk,
+            )
     d.auto_allowed = auto_allowed
 
     # ── ۷) ستاپ‌های خودکار: SMC/ICT سپس روند-EMA ──

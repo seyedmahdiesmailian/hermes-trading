@@ -242,6 +242,7 @@ class Backtester:
         self._entry_idx = 0  # جدیدترین اندیس سیگنال پردازش‌شده
         self._last_exit_ts = 0.0  # زمان آخرین خروج — cooldown ورود
         self._last_loss_ts = 0.0  # زمان آخرین ضرر — قفل استراحت (circuit breaker)
+        self._last_loss_family = ""  # b276: خانوادهٔ ستاپ آخرین ضرر (قفل خانوادگی)
 
         # بافر سیگنال‌های کانال (معادل self._pending_signals دیمن)
         self._pending: list[Signal] = []
@@ -359,6 +360,8 @@ class Backtester:
                 h1_candles=ctx.h1_candles,
                 h4_candles=ctx.h4_candles,
                 last_loss_ts=self._last_loss_ts,
+                consecutive_losses=self._consecutive_losses_today(now_ts),
+                last_loss_family=self._last_loss_family,
                 log_sink=lambda fmt, args: bar_logs.append(fmt % args),
             )
             expectations = DecisionRecord(
@@ -387,6 +390,7 @@ class Backtester:
                 atr=view.atr, spread=view.spread,
                 last_loss_ts=self._last_loss_ts,
                 now_ts=now_ts,
+                last_loss_family=self._last_loss_family,
                 weekly_pnl=self._weekly_pnl(now_ts),
                 consecutive_losses=self._consecutive_losses_today(now_ts),
             )
@@ -567,6 +571,11 @@ class Backtester:
         self.state.apply_pnl(pnl)
         if pnl < 0:
             self._last_loss_ts = now_ts
+            try:
+                from core.gates import family_of_id as _fam_of_id
+                self._last_loss_family = _fam_of_id(getattr(ot, "plan_id", "") or "")
+            except Exception:
+                self._last_loss_family = ""
 
         # هماهنگی خروج با دیمن زنده: در صورت ترلینگ استاپ یا بریک‌اون، دلیل خروج اصلاح شود
         if exit_reason == ExitReason.STOP_LOSS:

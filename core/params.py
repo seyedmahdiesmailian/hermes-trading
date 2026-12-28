@@ -86,6 +86,9 @@ class Gates:
     sell_risk_factor: float = 1.0       # b271: ضریب ریسک سمت فروش
     loss_streak_after: int = 0          # b272: بعد از این تعداد باخت متوالی ریسک کم می‌شود (۰=خاموش)
     loss_streak_factor: float = 0.5     # b272: ضریب ریسک در حالت ترمز
+    cooldown_after_consecutive: int = 1        # b276: قفل استراحت فقط وقتی باخت‌های متوالی به این عدد رسید (۱=رفتار قبلی)
+    cooldown_risk_factor: float = 0.0          # b276: ۰=بستن کامل در قفل | >۰=ورود مجدد با این ضریب ریسک
+    cooldown_scope: str = "global"             # b276: global = همهٔ ستاپ‌ها | family = فقط خانوادهٔ باخته
     disabled_families: tuple[str, ...] = ()  # b273: خانواده‌های خاموش ستاپ — "smc-ob" یا "smc-ob/BUY"
 
 
@@ -274,6 +277,9 @@ def load_config(path: Path = DEFAULT_CONFIG_PATH, bridge_token: str = "") -> Con
             sell_risk_factor=_num(g, "sell_risk_factor", 1.0),
             loss_streak_after=int(_num(g, "loss_streak_after", 0)),
             loss_streak_factor=_num(g, "loss_streak_factor", 0.5),
+            cooldown_after_consecutive=int(_num(g, "cooldown_after_consecutive", 1)),
+            cooldown_risk_factor=_num(g, "cooldown_risk_factor", 0.0),
+            cooldown_scope=_cooldown_scope(g, "global"),
             disabled_families=_names(g, "disabled_families", ()),
             )
 
@@ -387,6 +393,14 @@ def _hours(d: dict, key: str, default: tuple[int, ...]) -> tuple[int, ...]:
     if not isinstance(v, (list, tuple)) or any(isinstance(h, bool) or not isinstance(h, int) or not 0 <= h <= 23 for h in v):
         raise ConfigError(f"{key} باید فهرست ساعت‌های UTC (۰..۲۳) باشد، نه {v!r}")
     return tuple(int(h) for h in v)
+
+
+def _cooldown_scope(d: dict, default: str) -> str:
+    """b276: دامنهٔ قفل استراحت — فقط global یا family."""
+    v = d.get("cooldown_scope", default)
+    if v not in ("global", "family"):
+        raise ConfigError(f"cooldown_scope باید global یا family باشد، نه {v!r}")
+    return v
 
 
 def _tp_mode(d: dict, default: str) -> str:
