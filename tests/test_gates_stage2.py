@@ -243,7 +243,9 @@ class TestB3ConfigCarriesTodaysValues:
         assert cfg.position.trailing_tighten_rr == 3.0
         assert cfg.position.trailing_atr_mult == 2.0
         assert cfg.position.trailing_atr_mult_tight == 1.5
-        assert cfg.position.partial_close_pct == 50.0
+        # b279: پله‌ای از ۱.۵R/۵۰٪ به ۲.۰R/۲۵٪ رفت (پلاتوی تست‌شدهٔ IS+OOS)
+        assert cfg.position.partial_close_pct == 25.0
+        assert cfg.position.partial_tp_rr == 2.0
 
     def test_instrument_contract_size_from_config(self):
         assert load_instrument_cfg(CONFIG_PATH).contract_size == "100"

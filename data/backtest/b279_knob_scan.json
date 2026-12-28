@@ -1,0 +1,181 @@
+{
+ "base": {
+  "name": "BASE",
+  "n": 178,
+  "pnl": 5641.5,
+  "wr": 59.6
+ },
+ "dead": [
+  "gates.max_daily_trades",
+  "gates.max_daily_loss_pct",
+  "gates.min_atr_stop_mult",
+  "gates.max_spread_points",
+  "gates.min_atr_stop_mult_analysis",
+  "gates.min_atr_stop_mult_signal",
+  "gates.max_volume_lots",
+  "gates.max_concurrent_positions",
+  "gates.max_consecutive_losses",
+  "gates.sunday_reopen_utc",
+  "gates.rollover_end_utc",
+  "gates.channel_prune_min_trades",
+  "gates.channel_prune_min_win_rate",
+  "gates.channel_prune_max_pnl",
+  "gates.cooldown_hours_utc",
+  "gates.blocked_hours_utc",
+  "position.breakeven_rr",
+  "position.max_hold_hours",
+  "position.breakeven_buffer_points",
+  "position.trailing_tighten_rr",
+  "position.trailing_atr_mult",
+  "position.trailing_atr_mult_tight"
+ ],
+ "live": [
+  {
+   "name": "gates.max_open_positions",
+   "n": 223,
+   "pnl": 8541.35,
+   "cur": "1",
+   "new": "2"
+  },
+  {
+   "name": "gates.risk_per_trade_pct",
+   "n": 178,
+   "pnl": 15756.47,
+   "cur": "2.0",
+   "new": "4.0"
+  },
+  {
+   "name": "gates.min_rr",
+   "n": 164,
+   "pnl": 5028.25,
+   "cur": "1.0",
+   "new": "2.0"
+  },
+  {
+   "name": "gates.min_atr_stop_mult_smc",
+   "n": 35,
+   "pnl": 1085.74,
+   "cur": "1.2",
+   "new": "2.4"
+  },
+  {
+   "name": "gates.loss_cooldown_minutes",
+   "n": 163,
+   "pnl": 5917.33,
+   "cur": "240",
+   "new": "480"
+  },
+  {
+   "name": "gates.min_atr_stop_mult_watchlist",
+   "n": 154,
+   "pnl": 3619.14,
+   "cur": "0.8",
+   "new": "1.6"
+  },
+  {
+   "name": "gates.friday_cutoff_utc",
+   "n": 182,
+   "pnl": 5750.31,
+   "cur": "19.5",
+   "new": "39.0"
+  },
+  {
+   "name": "gates.rollover_start_utc",
+   "n": 185,
+   "pnl": 5316.36,
+   "cur": "21.0",
+   "new": "42.0"
+  },
+  {
+   "name": "gates.buy_risk_factor",
+   "n": 178,
+   "pnl": 6201.31,
+   "cur": "0.5",
+   "new": "1.0"
+  },
+  {
+   "name": "gates.sell_risk_factor",
+   "n": 178,
+   "pnl": 14660.64,
+   "cur": "1.0",
+   "new": "2.0"
+  },
+  {
+   "name": "gates.loss_streak_after",
+   "n": 178,
+   "pnl": 5792.72,
+   "cur": "1",
+   "new": "2"
+  },
+  {
+   "name": "gates.loss_streak_factor",
+   "n": 178,
+   "pnl": 6140.54,
+   "cur": "0.6",
+   "new": "1.2"
+  },
+  {
+   "name": "gates.cooldown_after_consecutive",
+   "n": 183,
+   "pnl": 5578.15,
+   "cur": "1",
+   "new": "2"
+  },
+  {
+   "name": "gates.cooldown_risk_factor",
+   "n": 193,
+   "pnl": 5551.67,
+   "cur": "0.0",
+   "new": "1.0"
+  },
+  {
+   "name": "gates.cooldown_scope",
+   "n": 186,
+   "pnl": 6077.12,
+   "cur": "global",
+   "new": "family"
+  },
+  {
+   "name": "gates.disabled_families",
+   "n": 195,
+   "pnl": 5701.97,
+   "cur": "('smc-ob/BUY',)",
+   "new": "()"
+  },
+  {
+   "name": "position.trailing_start_rr",
+   "n": 178,
+   "pnl": 5110.76,
+   "cur": "1.8",
+   "new": "3.6"
+  },
+  {
+   "name": "position.partial_tp_rr",
+   "n": 136,
+   "pnl": 7225.29,
+   "cur": "1.5",
+   "new": "3.0"
+  },
+  {
+   "name": "position.partial_enabled",
+   "n": 126,
+   "pnl": 7579.31,
+   "cur": "True",
+   "new": "False"
+  },
+  {
+   "name": "position.partial_close_pct",
+   "n": 178,
+   "pnl": 4020.55,
+   "cur": "50.0",
+   "new": "100.0"
+  },
+  {
+   "name": "position.trail_tp_ratio",
+   "n": 178,
+   "pnl": 5073.25,
+   "cur": "0.5",
+   "new": "1.0"
+  }
+ ]
+}

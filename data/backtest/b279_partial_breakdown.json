@@ -1,0 +1,176 @@
+[
+ {
+  "slice": "IS",
+  "name": "base",
+  "n": 178,
+  "pnl": 510.08,
+  "by_src": {
+   "watchlist_pullback": [
+    31,
+    1407.0
+   ],
+   "rtm_qml": [
+    21,
+    91.7
+   ],
+   "smc_fvg": [
+    92,
+    3029.0
+   ],
+   "smc_ob": [
+    34,
+    1113.8
+   ]
+  },
+  "top1": 380.5,
+  "top3_sum": 1009.9,
+  "pnl_ex_top3": -499.9
+ },
+ {
+  "slice": "IS",
+  "name": "no_partial",
+  "n": 126,
+  "pnl": 7579.31,
+  "by_src": {
+   "watchlist_pullback": [
+    24,
+    1572.8
+   ],
+   "rtm_qml": [
+    16,
+    120.0
+   ],
+   "smc_fvg": [
+    62,
+    4430.5
+   ],
+   "smc_ob": [
+    24,
+    1456.0
+   ]
+  },
+  "top1": 869.7,
+  "top3_sum": 2265.7,
+  "pnl_ex_top3": 5313.6
+ },
+ {
+  "slice": "IS",
+  "name": "pct_25_tp_2.0",
+  "n": 164,
+  "pnl": 4568.35,
+  "by_src": {
+   "watchlist_pullback": [
+    27,
+    1605.4
+   ],
+   "rtm_qml": [
+    18,
+    154.7
+   ],
+   "smc_fvg": [
+    85,
+    4148.8
+   ],
+   "smc_ob": [
+    34,
+    1435.6
+   ]
+  },
+  "top1": 671.0,
+  "top3_sum": 1800.7,
+  "pnl_ex_top3": 2767.6
+ },
+ {
+  "slice": "OOS",
+  "name": "base",
+  "n": 79,
+  "pnl": -162.75,
+  "by_src": {
+   "rtm_qml": [
+    11,
+    467.2
+   ],
+   "smc_fvg": [
+    39,
+    458.8
+   ],
+   "smc_ob": [
+    17,
+    728.8
+   ],
+   "watchlist_pullback": [
+    11,
+    86.7
+   ],
+   "analysis": [
+    1,
+    -33.8
+   ]
+  },
+  "top1": 197.3,
+  "top3_sum": 565.0,
+  "pnl_ex_top3": -727.8
+ },
+ {
+  "slice": "OOS",
+  "name": "no_partial",
+  "n": 58,
+  "pnl": 1926.35,
+  "by_src": {
+   "rtm_qml": [
+    7,
+    543.0
+   ],
+   "smc_fvg": [
+    29,
+    569.4
+   ],
+   "smc_ob": [
+    11,
+    786.1
+   ],
+   "watchlist_pullback": [
+    10,
+    61.7
+   ],
+   "analysis": [
+    1,
+    -33.8
+   ]
+  },
+  "top1": 404.9,
+  "top3_sum": 1183.4,
+  "pnl_ex_top3": 743.0
+ },
+ {
+  "slice": "OOS",
+  "name": "pct_25_tp_2.0",
+  "n": 75,
+  "pnl": 996.83,
+  "by_src": {
+   "rtm_qml": [
+    10,
+    515.9
+   ],
+   "smc_fvg": [
+    37,
+    579.3
+   ],
+   "smc_ob": [
+    16,
+    797.5
+   ],
+   "watchlist_pullback": [
+    11,
+    80.6
+   ],
+   "analysis": [
+    1,
+    -33.8
+   ]
+  },
+  "top1": 309.6,
+  "top3_sum": 900.9,
+  "pnl_ex_top3": 96.0
+ }
+]
