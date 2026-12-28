@@ -1,0 +1,38 @@
+[
+ {
+  "name": "IS:ts_1.8",
+  "n": 164,
+  "pnl": 7344.39,
+  "wr": 56.1,
+  "dd_pct": 8.94,
+  "worst_window": 1380.8,
+  "win_won": 3
+ },
+ {
+  "name": "IS:ts_2.0",
+  "n": 164,
+  "pnl": 7142.68,
+  "wr": 56.1,
+  "dd_pct": 9.0,
+  "worst_window": 1418.3,
+  "win_won": 3
+ },
+ {
+  "name": "OOS:ts_1.8",
+  "n": 75,
+  "pnl": 1939.45,
+  "wr": 58.7,
+  "dd_pct": 4.99,
+  "worst_window": 166.4,
+  "win_won": 3
+ },
+ {
+  "name": "OOS:ts_2.0",
+  "n": 77,
+  "pnl": 2316.83,
+  "wr": 59.7,
+  "dd_pct": 4.99,
+  "worst_window": 230.3,
+  "win_won": 3
+ }
+]
